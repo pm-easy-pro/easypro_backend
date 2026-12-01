@@ -9,6 +9,8 @@ from .views import (
     PropertyManageDetailView,
     PropertyManageListCreateView,
     PropertyVideoUploadView,
+    PropertyViewersAnalyticsView,
+    PropertyViewRecordView,
 )
 
 urlpatterns = [
@@ -25,9 +27,19 @@ urlpatterns = [
     ),
     path("properties/manage/", PropertyManageListCreateView.as_view(), name="property-manage-list"),
     path(
+        "properties/manage/<int:pk>/viewers/",
+        PropertyViewersAnalyticsView.as_view(),
+        name="property-manage-viewers",
+    ),
+    path(
         "properties/manage/<int:pk>/",
         PropertyManageDetailView.as_view(),
         name="property-manage-detail",
+    ),
+    path(
+        "properties/<int:pk>/view/",
+        PropertyViewRecordView.as_view(),
+        name="property-view-record",
     ),
     path("properties/<int:pk>/", PropertyDetailView.as_view(), name="property-detail"),
     path("locations/", LocationListView.as_view(), name="location-list"),

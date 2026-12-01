@@ -1,13 +1,22 @@
-from django.db.models import F
+import hashlib
+import re
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db.models import Count, F, Max, Min, Q
+from django.db.models.functions import TruncDate
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, generics, permissions, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Agent
+from accounts.models import Agent, User
 from accounts.permissions import (
     IsAuthenticatedManageUser,
+    IsStaffUser,
     get_company_admin_org,
     public_properties_queryset,
     scoped_properties_queryset,
@@ -17,7 +26,7 @@ from accounts.permissions import (
 from locations.models import Location
 
 from .filters import ORDERING_MAP, PropertyFilter
-from .models import Property
+from .models import Property, PropertyViewEvent
 from .serializers import (
     PropertyCreateSerializer,
     PropertyDetailSerializer,
@@ -25,6 +34,40 @@ from .serializers import (
     PropertyManageSerializer,
 )
 from .uploads import save_uploaded_images, save_uploaded_videos
+
+VIEW_DEBOUNCE_MINUTES = 5
+ANON_VIEWER_KEY_RE = re.compile(r"^a:[0-9a-fA-F-]{8,64}$")
+
+
+def _client_ip(request) -> str:
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return (request.META.get("REMOTE_ADDR") or "").strip()
+
+
+def _hash_ip(ip: str) -> str:
+    if not ip:
+        return ""
+    salt = getattr(settings, "SECRET_KEY", "")
+    return hashlib.sha256(f"{salt}:{ip}".encode("utf-8")).hexdigest()
+
+
+def _truncate_ua(request) -> str:
+    return (request.META.get("HTTP_USER_AGENT") or "")[:255]
+
+
+def _normalize_anon_viewer_key(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    value = str(raw).strip()
+    if value.startswith("a:"):
+        candidate = value
+    else:
+        candidate = f"a:{value}"
+    if ANON_VIEWER_KEY_RE.match(candidate):
+        return candidate
+    return None
 
 
 def get_related_properties(property_obj, limit=8):
@@ -102,9 +145,6 @@ class PropertyDetailView(generics.RetrieveAPIView):
         if not user_can_view_property(request.user, instance):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        Property.objects.filter(pk=instance.pk).update(views_count=F("views_count") + 1)
-        instance.refresh_from_db()
-
         related = list(get_related_properties(instance))
         serializer = self.get_serializer(
             instance,
@@ -114,6 +154,178 @@ class PropertyDetailView(generics.RetrieveAPIView):
             },
         )
         return Response(serializer.data)
+
+
+class PropertyViewRecordView(APIView):
+    """Record a property page view from the client (auth or anonymous)."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, pk):
+        try:
+            prop = Property.objects.get(pk=pk, is_active=True)
+        except Property.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not user_can_view_property(request.user, prop):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        user = request.user if request.user and request.user.is_authenticated else None
+        session_key = ""
+        if user:
+            viewer_key = f"u:{user.id}"
+            viewer = user
+        else:
+            raw_key = (
+                request.data.get("viewer_key")
+                if hasattr(request, "data")
+                else None
+            ) or request.headers.get("X-Viewer-Key")
+            viewer_key = _normalize_anon_viewer_key(raw_key)
+            if not viewer_key:
+                viewer_key = f"a:{uuid.uuid4()}"
+            session_key = viewer_key[2:]
+            viewer = None
+
+        debounce_since = timezone.now() - timedelta(minutes=VIEW_DEBOUNCE_MINUTES)
+        recent = PropertyViewEvent.objects.filter(
+            property=prop,
+            viewer_key=viewer_key,
+            viewed_at__gte=debounce_since,
+        ).exists()
+
+        recorded = False
+        if not recent:
+            PropertyViewEvent.objects.create(
+                property=prop,
+                viewer=viewer,
+                viewer_key=viewer_key,
+                session_key=session_key,
+                ip_hash=_hash_ip(_client_ip(request)),
+                user_agent=_truncate_ua(request),
+            )
+            Property.objects.filter(pk=prop.pk).update(views_count=F("views_count") + 1)
+            recorded = True
+
+        prop.refresh_from_db(fields=["views_count"])
+        return Response(
+            {
+                "recorded": recorded,
+                "viewer_key": viewer_key,
+                "views_count": prop.views_count,
+            },
+            status=status.HTTP_201_CREATED if recorded else status.HTTP_200_OK,
+        )
+
+
+class PropertyViewersAnalyticsView(APIView):
+    """Staff-only per-listing viewer analytics."""
+
+    permission_classes = [IsStaffUser]
+
+    def get(self, request, pk):
+        try:
+            prop = Property.objects.get(pk=pk)
+        except Property.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        now = timezone.now()
+        since_7 = now - timedelta(days=7)
+        since_30 = now - timedelta(days=30)
+        events = PropertyViewEvent.objects.filter(property=prop)
+
+        total_views = events.count()
+        unique_viewers = events.values("viewer_key").distinct().count()
+        authenticated_viewers = (
+            events.exclude(viewer_id=None).values("viewer_key").distinct().count()
+        )
+        anonymous_viewers = (
+            events.filter(viewer_id=None).values("viewer_key").distinct().count()
+        )
+        views_last_7_days = events.filter(viewed_at__gte=since_7).count()
+        views_last_30_days = events.filter(viewed_at__gte=since_30).count()
+
+        aggregated = (
+            events.values("viewer_key")
+            .annotate(
+                view_count=Count("id"),
+                first_viewed_at=Min("viewed_at"),
+                last_viewed_at=Max("viewed_at"),
+                views_last_7_days=Count("id", filter=Q(viewed_at__gte=since_7)),
+                viewer_id=Max("viewer_id"),
+            )
+            .order_by("-view_count", "-last_viewed_at")
+        )
+
+        user_ids = [row["viewer_id"] for row in aggregated if row["viewer_id"]]
+        users_by_id = {
+            u.id: u
+            for u in User.objects.filter(id__in=user_ids).only(
+                "id", "first_name", "last_name", "username", "phone"
+            )
+        }
+
+        viewers = []
+        for row in aggregated:
+            viewer_id = row["viewer_id"]
+            user = users_by_id.get(viewer_id) if viewer_id else None
+            is_anonymous = user is None
+            if user:
+                full_name = f"{user.first_name} {user.last_name}".strip()
+                display_name = full_name or user.username or f"Хэрэглэгч #{user.id}"
+                phone = user.phone or ""
+            else:
+                suffix = (row["viewer_key"] or "")[-6:]
+                display_name = f"Зочин · {suffix}" if suffix else "Зочин"
+                phone = ""
+
+            viewers.append(
+                {
+                    "viewer_key": row["viewer_key"],
+                    "is_anonymous": is_anonymous,
+                    "display_name": display_name,
+                    "phone": phone,
+                    "user_id": viewer_id,
+                    "view_count": row["view_count"],
+                    "first_viewed_at": row["first_viewed_at"],
+                    "last_viewed_at": row["last_viewed_at"],
+                    "views_last_7_days": row["views_last_7_days"],
+                }
+            )
+
+        daily_rows = (
+            events.filter(viewed_at__gte=since_30)
+            .annotate(day=TruncDate("viewed_at"))
+            .values("day")
+            .annotate(count=Count("id"))
+            .order_by("day")
+        )
+        counts_by_day = {
+            row["day"].isoformat(): row["count"]
+            for row in daily_rows
+            if row["day"] is not None
+        }
+        daily = []
+        for offset in range(29, -1, -1):
+            day = (now - timedelta(days=offset)).date()
+            key = day.isoformat()
+            daily.append({"date": key, "count": counts_by_day.get(key, 0)})
+
+        return Response(
+            {
+                "summary": {
+                    "total_views": total_views,
+                    "unique_viewers": unique_viewers,
+                    "authenticated_viewers": authenticated_viewers,
+                    "anonymous_viewers": anonymous_viewers,
+                    "views_last_7_days": views_last_7_days,
+                    "views_last_30_days": views_last_30_days,
+                    "property_views_count": prop.views_count,
+                },
+                "viewers": viewers,
+                "daily": daily,
+            }
+        )
 
 
 class PropertyManageListCreateView(generics.ListCreateAPIView):

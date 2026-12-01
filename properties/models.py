@@ -399,3 +399,41 @@ class Property(BaseModel):
 
     def __str__(self):
         return self.title
+
+
+class PropertyViewEvent(models.Model):
+    """Individual property page view for staff analytics."""
+
+    property = models.ForeignKey(
+        Property,
+        on_delete=models.CASCADE,
+        related_name="view_events",
+    )
+    viewer = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="property_view_events",
+    )
+    viewer_key = models.CharField(
+        max_length=64,
+        db_index=True,
+        help_text="u:{user_id} or a:{anon_uuid}",
+    )
+    session_key = models.CharField(max_length=64, blank=True, default="")
+    ip_hash = models.CharField(max_length=64, blank=True, default="")
+    user_agent = models.CharField(max_length=255, blank=True, default="")
+    viewed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-viewed_at"]
+        verbose_name = "Зарын үзэлт"
+        verbose_name_plural = "Зарын үзэлтүүд"
+        indexes = [
+            models.Index(fields=["property", "viewer_key"]),
+            models.Index(fields=["property", "viewed_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.property_id} · {self.viewer_key} @ {self.viewed_at}"
