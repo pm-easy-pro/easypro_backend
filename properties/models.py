@@ -68,6 +68,10 @@ class Property(BaseModel):
     )
 
     price = models.DecimalField(max_digits=14, decimal_places=0)
+    price_negotiable = models.BooleanField(
+        default=False,
+        help_text="Үнэ тохиролцоно",
+    )
     area_m2 = models.DecimalField(max_digits=10, decimal_places=2)
     room_count = models.PositiveSmallIntegerField(default=1)
 
@@ -177,17 +181,6 @@ class Property(BaseModel):
         null=True,
         blank=True,
         help_text="Объектын хэмжээ (м²)",
-    )
-    object_price = models.DecimalField(
-        max_digits=14,
-        decimal_places=0,
-        null=True,
-        blank=True,
-        help_text="Объектын үнэ",
-    )
-    object_price_negotiable = models.BooleanField(
-        default=False,
-        help_text="Объектын үнэ тохиролцоно",
     )
     object_year_built = models.PositiveSmallIntegerField(
         null=True,
@@ -397,8 +390,6 @@ class Property(BaseModel):
 
     def clear_object_details(self):
         self.object_area_m2 = None
-        self.object_price = None
-        self.object_price_negotiable = False
         self.object_year_built = None
         self.object_construction = ""
         self.object_floors = None

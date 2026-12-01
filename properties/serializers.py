@@ -10,8 +10,6 @@ from .models import Property
 def empty_object_details():
     return {
         "object_area_m2": None,
-        "object_price": None,
-        "object_price_negotiable": False,
         "object_year_built": None,
         "object_construction": "",
         "object_floors": None,
@@ -94,6 +92,7 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "location",
             "location_detail",
             "price",
+            "price_negotiable",
             "area_m2",
             "room_count",
             "floor",
@@ -118,8 +117,6 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "land_use_type_display",
             "has_object",
             "object_area_m2",
-            "object_price",
-            "object_price_negotiable",
             "object_year_built",
             "object_construction",
             "object_construction_display",
@@ -198,9 +195,6 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
     object_area_m2 = serializers.DecimalField(
         max_digits=10, decimal_places=2, required=False, allow_null=True
     )
-    object_price = serializers.DecimalField(
-        max_digits=14, decimal_places=0, required=False, allow_null=True
-    )
     object_year_built = serializers.IntegerField(required=False, allow_null=True)
     object_floors = serializers.IntegerField(required=False, allow_null=True)
     room_count = serializers.IntegerField(required=False, allow_null=True, min_value=1)
@@ -220,6 +214,7 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             "unofficial_addresses",
             "location",
             "price",
+            "price_negotiable",
             "area_m2",
             "room_count",
             "floor",
@@ -240,8 +235,6 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             "land_use_type",
             "has_object",
             "object_area_m2",
-            "object_price",
-            "object_price_negotiable",
             "object_year_built",
             "object_construction",
             "object_floors",
@@ -272,7 +265,6 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
         "land_contract_start",
         "land_contract_end",
         "object_area_m2",
-        "object_price",
         "object_year_built",
         "object_floors",
     )
@@ -484,22 +476,6 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"object_area_m2": "Объектын хэмжээ оруулна уу."}
                     )
-                negotiable = attrs.get(
-                    "object_price_negotiable",
-                    getattr(self.instance, "object_price_negotiable", False)
-                    if self.instance
-                    else False,
-                )
-                object_price = attrs.get(
-                    "object_price",
-                    getattr(self.instance, "object_price", None) if self.instance else None,
-                )
-                if not negotiable and (object_price is None or object_price == ""):
-                    raise serializers.ValidationError(
-                        {"object_price": "Үнэ оруулна уу эсвэл тохиролцоно гэж тэмдэглэнэ үү."}
-                    )
-                if negotiable:
-                    attrs["object_price"] = None
                 object_year = attrs.get(
                     "object_year_built",
                     getattr(self.instance, "object_year_built", None) if self.instance else None,
@@ -626,6 +602,7 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "unofficial_addresses",
             "location",
             "price",
+            "price_negotiable",
             "area_m2",
             "room_count",
             "floor",
@@ -648,8 +625,6 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "land_use_type_display",
             "has_object",
             "object_area_m2",
-            "object_price",
-            "object_price_negotiable",
             "object_year_built",
             "object_construction",
             "object_construction_display",
@@ -698,7 +673,6 @@ class PropertyManageSerializer(serializers.ModelSerializer):
         "land_contract_start",
         "land_contract_end",
         "object_area_m2",
-        "object_price",
         "object_year_built",
         "object_floors",
     )
@@ -829,16 +803,7 @@ class PropertyManageSerializer(serializers.ModelSerializer):
                 "has_object",
                 getattr(self.instance, "has_object", False) if self.instance else False,
             )
-            if has_object:
-                negotiable = attrs.get(
-                    "object_price_negotiable",
-                    getattr(self.instance, "object_price_negotiable", False)
-                    if self.instance
-                    else False,
-                )
-                if negotiable:
-                    attrs["object_price"] = None
-            elif "has_object" in attrs and not has_object:
+            if "has_object" in attrs and not has_object:
                 attrs.update(empty_object_details())
         return attrs
 

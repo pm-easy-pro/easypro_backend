@@ -67,25 +67,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="property",
-            name="object_price",
-            field=models.DecimalField(
-                blank=True,
-                decimal_places=0,
-                help_text="Объектын үнэ",
-                max_digits=14,
-                null=True,
-            ),
-        ),
-        migrations.AddField(
-            model_name="property",
-            name="object_price_negotiable",
-            field=models.BooleanField(
-                default=False,
-                help_text="Объектын үнэ тохиролцоно",
-            ),
-        ),
-        migrations.AddField(
-            model_name="property",
             name="object_water",
             field=models.JSONField(
                 blank=True,
@@ -100,6 +81,14 @@ class Migration(migrations.Migration):
                 blank=True,
                 help_text="Объект ашиглалтад орсон он",
                 null=True,
+            ),
+        ),
+        migrations.AddField(
+            model_name="property",
+            name="price_negotiable",
+            field=models.BooleanField(
+                default=False,
+                help_text="Үнэ тохиролцоно",
             ),
         ),
     ]
