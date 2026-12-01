@@ -170,6 +170,115 @@ class Property(BaseModel):
         default=False,
         help_text="Газар дээр объект (барилга) байгаа эсэх",
     )
+
+    object_area_m2 = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Объектын хэмжээ (м²)",
+    )
+    object_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=0,
+        null=True,
+        blank=True,
+        help_text="Объектын үнэ",
+    )
+    object_price_negotiable = models.BooleanField(
+        default=False,
+        help_text="Объектын үнэ тохиролцоно",
+    )
+    object_year_built = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Объект ашиглалтад орсон он",
+    )
+
+    OBJECT_CONSTRUCTION_CAST_RC = "cast_rc"
+    OBJECT_CONSTRUCTION_PRECAST_RC = "precast_rc"
+    OBJECT_CONSTRUCTION_BRICK = "brick"
+    OBJECT_CONSTRUCTION_BLOCK = "block"
+    OBJECT_CONSTRUCTION_STEEL_FRAME = "steel_frame"
+    OBJECT_CONSTRUCTION_WOOD = "wood"
+    OBJECT_CONSTRUCTION_MIXED = "mixed"
+    OBJECT_CONSTRUCTION_OTHER = "other"
+    OBJECT_CONSTRUCTION_CHOICES = [
+        (OBJECT_CONSTRUCTION_CAST_RC, "Цутгамал төмөр бетон"),
+        (OBJECT_CONSTRUCTION_PRECAST_RC, "Угсармал төмөр бетон"),
+        (OBJECT_CONSTRUCTION_BRICK, "Тоосгон"),
+        (OBJECT_CONSTRUCTION_BLOCK, "Блокон"),
+        (OBJECT_CONSTRUCTION_STEEL_FRAME, "Төмөр карказан"),
+        (OBJECT_CONSTRUCTION_WOOD, "Модон"),
+        (OBJECT_CONSTRUCTION_MIXED, "Холимог хийцлэл"),
+        (OBJECT_CONSTRUCTION_OTHER, "Бусад"),
+    ]
+    object_construction = models.CharField(
+        max_length=30,
+        choices=OBJECT_CONSTRUCTION_CHOICES,
+        blank=True,
+        default="",
+    )
+    object_floors = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Объектын давхар",
+    )
+
+    OBJECT_ELECTRICITY_CENTRAL = "central"
+    OBJECT_ELECTRICITY_INDEPENDENT = "independent"
+    OBJECT_ELECTRICITY_CONNECTABLE = "connectable"
+    OBJECT_ELECTRICITY_NONE = "none"
+    OBJECT_ELECTRICITY_CHOICES = [
+        (OBJECT_ELECTRICITY_CENTRAL, "Төвийн шугамд холбогдсон"),
+        (OBJECT_ELECTRICITY_INDEPENDENT, "Бие даасан эх үүсвэртэй"),
+        (OBJECT_ELECTRICITY_CONNECTABLE, "Холбох боломжтой"),
+        (OBJECT_ELECTRICITY_NONE, "Байхгүй"),
+    ]
+    object_electricity = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Тог цахилгаан — олон сонголт",
+    )
+
+    OBJECT_WATER_CENTRAL = "central"
+    OBJECT_WATER_SEPTIC = "septic"
+    OBJECT_WATER_WELL = "well"
+    OBJECT_WATER_PORTABLE = "portable"
+    OBJECT_WATER_CONNECTABLE = "connectable"
+    OBJECT_WATER_NONE = "none"
+    OBJECT_WATER_CHOICES = [
+        (OBJECT_WATER_CENTRAL, "Төвийн шугамд холбогдсон"),
+        (OBJECT_WATER_SEPTIC, "Бохирын цооногтой"),
+        (OBJECT_WATER_WELL, "Гүний худагтай"),
+        (OBJECT_WATER_PORTABLE, "Зөөврийн ус"),
+        (OBJECT_WATER_CONNECTABLE, "Холбох боломжтой"),
+        (OBJECT_WATER_NONE, "Байхгүй"),
+    ]
+    object_water = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Цэвэр бохир — олон сонголт",
+    )
+
+    OBJECT_HEATING_CENTRAL = "central"
+    OBJECT_HEATING_LOW_PRESSURE = "low_pressure"
+    OBJECT_HEATING_ELECTRIC = "electric"
+    OBJECT_HEATING_STOVE = "stove"
+    OBJECT_HEATING_OTHER = "other"
+    OBJECT_HEATING_CHOICES = [
+        (OBJECT_HEATING_CENTRAL, "Төвлөрсөн халаалт"),
+        (OBJECT_HEATING_LOW_PRESSURE, "Нам даралтын зуух"),
+        (OBJECT_HEATING_ELECTRIC, "Цахилгаан халаалт"),
+        (OBJECT_HEATING_STOVE, "Галлагаатай"),
+        (OBJECT_HEATING_OTHER, "Бусад"),
+    ]
+    object_heating = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Дулаан хангамж — олон сонголт",
+    )
+
     contact_phone = models.CharField(
         max_length=20,
         blank=True,
@@ -188,6 +297,11 @@ class Property(BaseModel):
 
     thumbnail = models.ImageField(upload_to="properties/thumbnails/", blank=True, null=True)
     images = models.JSONField(default=list, blank=True)
+    videos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Зар дээрх бичлэгийн URL жагсаалт",
+    )
 
     LISTING_OWNER_OWNER = "owner"
     LISTING_OWNER_AGENT = "agent"
@@ -251,6 +365,46 @@ class Property(BaseModel):
     @property
     def view_directions_display(self):
         return ", ".join(self.get_view_direction_labels())
+
+    def _choice_labels(self, values, choices):
+        labels = dict(choices)
+        return [
+            labels.get(value, value)
+            for value in (values or [])
+            if value and value in labels
+        ]
+
+    def get_object_electricity_labels(self):
+        return self._choice_labels(self.object_electricity, self.OBJECT_ELECTRICITY_CHOICES)
+
+    def get_object_water_labels(self):
+        return self._choice_labels(self.object_water, self.OBJECT_WATER_CHOICES)
+
+    def get_object_heating_labels(self):
+        return self._choice_labels(self.object_heating, self.OBJECT_HEATING_CHOICES)
+
+    @property
+    def object_electricity_display(self):
+        return ", ".join(self.get_object_electricity_labels())
+
+    @property
+    def object_water_display(self):
+        return ", ".join(self.get_object_water_labels())
+
+    @property
+    def object_heating_display(self):
+        return ", ".join(self.get_object_heating_labels())
+
+    def clear_object_details(self):
+        self.object_area_m2 = None
+        self.object_price = None
+        self.object_price_negotiable = False
+        self.object_year_built = None
+        self.object_construction = ""
+        self.object_floors = None
+        self.object_electricity = []
+        self.object_water = []
+        self.object_heating = []
 
     def __str__(self):
         return self.title

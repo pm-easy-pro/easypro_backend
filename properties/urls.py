@@ -8,6 +8,7 @@ from .views import (
     PropertyListCreateView,
     PropertyManageDetailView,
     PropertyManageListCreateView,
+    PropertyVideoUploadView,
 )
 
 urlpatterns = [
@@ -16,6 +17,11 @@ urlpatterns = [
         "properties/upload-images/",
         PropertyImageUploadView.as_view(),
         name="property-upload-images",
+    ),
+    path(
+        "properties/upload-videos/",
+        PropertyVideoUploadView.as_view(),
+        name="property-upload-videos",
     ),
     path("properties/manage/", PropertyManageListCreateView.as_view(), name="property-manage-list"),
     path(

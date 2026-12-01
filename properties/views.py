@@ -24,7 +24,7 @@ from .serializers import (
     PropertyListSerializer,
     PropertyManageSerializer,
 )
-from .uploads import save_uploaded_images
+from .uploads import save_uploaded_images, save_uploaded_videos
 
 
 def get_related_properties(property_obj, limit=8):
@@ -300,6 +300,30 @@ class PropertyImageUploadView(APIView):
 
         try:
             urls = save_uploaded_images(files, request=request)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({"urls": urls}, status=status.HTTP_201_CREATED)
+
+
+class PropertyVideoUploadView(APIView):
+    """Upload one or more property videos; returns public media URLs."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        files = request.FILES.getlist("files")
+        if not files and request.FILES.get("file"):
+            files = [request.FILES["file"]]
+        if not files:
+            return Response(
+                {"detail": "Бичлэг сонгоно уу (files)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            urls = save_uploaded_videos(files, request=request)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

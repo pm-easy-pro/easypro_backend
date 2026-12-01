@@ -7,6 +7,42 @@ from locations.serializers import LocationSerializer
 from .models import Property
 
 
+def empty_object_details():
+    return {
+        "object_area_m2": None,
+        "object_price": None,
+        "object_price_negotiable": False,
+        "object_year_built": None,
+        "object_construction": "",
+        "object_floors": None,
+        "object_electricity": [],
+        "object_water": [],
+        "object_heating": [],
+    }
+
+
+def clean_choice_list(value, choices, field_label):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        import json
+
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            value = [v.strip() for v in value.split(",") if v.strip()]
+    if not isinstance(value, list):
+        raise serializers.ValidationError(f"{field_label} жагсаалт байх ёстой.")
+    valid = {choice[0] for choice in choices}
+    cleaned: list[str] = []
+    for item in value:
+        if item not in valid:
+            raise serializers.ValidationError(f"Буруу сонголт: {item}")
+        if item not in cleaned:
+            cleaned.append(item)
+    return cleaned
+
+
 class PropertyListSerializer(serializers.ModelSerializer):
     listing_type_display = serializers.CharField(source="get_listing_type_display", read_only=True)
     property_type_display = serializers.CharField(source="get_property_type_display", read_only=True)
@@ -20,6 +56,18 @@ class PropertyListSerializer(serializers.ModelSerializer):
     )
     land_use_type_display = serializers.CharField(
         source="get_land_use_type_display", read_only=True
+    )
+    object_construction_display = serializers.CharField(
+        source="get_object_construction_display", read_only=True
+    )
+    object_electricity_display = serializers.CharField(
+        source="object_electricity_display", read_only=True
+    )
+    object_water_display = serializers.CharField(
+        source="object_water_display", read_only=True
+    )
+    object_heating_display = serializers.CharField(
+        source="object_heating_display", read_only=True
     )
     thumbnail_url = serializers.SerializerMethodField()
     location_detail = LocationSerializer(source="location", read_only=True)
@@ -69,6 +117,19 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "land_use_type",
             "land_use_type_display",
             "has_object",
+            "object_area_m2",
+            "object_price",
+            "object_price_negotiable",
+            "object_year_built",
+            "object_construction",
+            "object_construction_display",
+            "object_floors",
+            "object_electricity",
+            "object_electricity_display",
+            "object_water",
+            "object_water_display",
+            "object_heating",
+            "object_heating_display",
             "contact_phone",
             "latitude",
             "longitude",
@@ -78,6 +139,7 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "status",
             "thumbnail_url",
             "images",
+            "videos",
             "visibility_scopes",
             "created_at",
         ]
@@ -123,12 +185,24 @@ class PropertyDetailSerializer(PropertyListSerializer):
 class PropertyCreateSerializer(serializers.ModelSerializer):
     unofficial_addresses = serializers.JSONField(required=False)
     images = serializers.JSONField(required=False)
+    videos = serializers.JSONField(required=False)
     view_directions = serializers.JSONField(required=False)
+    object_electricity = serializers.JSONField(required=False)
+    object_water = serializers.JSONField(required=False)
+    object_heating = serializers.JSONField(required=False)
     floor = serializers.IntegerField(required=False, allow_null=True)
     total_floor = serializers.IntegerField(required=False, allow_null=True)
     window_count = serializers.IntegerField(required=False, allow_null=True)
     bathroom_count = serializers.IntegerField(required=False, allow_null=True)
     year_built = serializers.IntegerField(required=False, allow_null=True)
+    object_area_m2 = serializers.DecimalField(
+        max_digits=10, decimal_places=2, required=False, allow_null=True
+    )
+    object_price = serializers.DecimalField(
+        max_digits=14, decimal_places=0, required=False, allow_null=True
+    )
+    object_year_built = serializers.IntegerField(required=False, allow_null=True)
+    object_floors = serializers.IntegerField(required=False, allow_null=True)
     room_count = serializers.IntegerField(required=False, allow_null=True, min_value=1)
 
     class Meta:
@@ -165,11 +239,21 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             "land_contract_end",
             "land_use_type",
             "has_object",
+            "object_area_m2",
+            "object_price",
+            "object_price_negotiable",
+            "object_year_built",
+            "object_construction",
+            "object_floors",
+            "object_electricity",
+            "object_water",
+            "object_heating",
             "contact_phone",
             "latitude",
             "longitude",
             "thumbnail",
             "images",
+            "videos",
             "listing_owner_type",
             "agent",
             "visibility_scopes",
@@ -187,6 +271,10 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
         "agent",
         "land_contract_start",
         "land_contract_end",
+        "object_area_m2",
+        "object_price",
+        "object_year_built",
+        "object_floors",
     )
 
     ALLOWED_VISIBILITY = {
@@ -250,6 +338,16 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
                 return [u.strip() for u in value.split(",") if u.strip()]
         return value or []
 
+    def validate_videos(self, value):
+        if isinstance(value, str):
+            import json
+
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return [u.strip() for u in value.split(",") if u.strip()]
+        return value or []
+
     def validate_view_directions(self, value):
         if value is None:
             return []
@@ -268,6 +366,19 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             if item not in cleaned:
                 cleaned.append(item)
         return cleaned
+
+    def validate_object_electricity(self, value):
+        return clean_choice_list(
+            value, Property.OBJECT_ELECTRICITY_CHOICES, "Тог цахилгаан"
+        )
+
+    def validate_object_water(self, value):
+        return clean_choice_list(value, Property.OBJECT_WATER_CHOICES, "Цэвэр бохир")
+
+    def validate_object_heating(self, value):
+        return clean_choice_list(
+            value, Property.OBJECT_HEATING_CHOICES, "Дулаан хангамж"
+        )
 
     def validate(self, attrs):
         owner_type = attrs.get("listing_owner_type", Property.LISTING_OWNER_OWNER)
@@ -359,8 +470,89 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             attrs["view_directions"] = []
             if "has_object" not in attrs and not self.instance:
                 attrs["has_object"] = False
+
+            has_object = attrs.get(
+                "has_object",
+                getattr(self.instance, "has_object", False) if self.instance else False,
+            )
+            if has_object:
+                object_area = attrs.get(
+                    "object_area_m2",
+                    getattr(self.instance, "object_area_m2", None) if self.instance else None,
+                )
+                if object_area is None or object_area == "":
+                    raise serializers.ValidationError(
+                        {"object_area_m2": "Объектын хэмжээ оруулна уу."}
+                    )
+                negotiable = attrs.get(
+                    "object_price_negotiable",
+                    getattr(self.instance, "object_price_negotiable", False)
+                    if self.instance
+                    else False,
+                )
+                object_price = attrs.get(
+                    "object_price",
+                    getattr(self.instance, "object_price", None) if self.instance else None,
+                )
+                if not negotiable and (object_price is None or object_price == ""):
+                    raise serializers.ValidationError(
+                        {"object_price": "Үнэ оруулна уу эсвэл тохиролцоно гэж тэмдэглэнэ үү."}
+                    )
+                if negotiable:
+                    attrs["object_price"] = None
+                object_year = attrs.get(
+                    "object_year_built",
+                    getattr(self.instance, "object_year_built", None) if self.instance else None,
+                )
+                if object_year is None or object_year == "":
+                    raise serializers.ValidationError(
+                        {"object_year_built": "Ашиглалтад орсон он оруулна уу."}
+                    )
+                construction = attrs.get(
+                    "object_construction",
+                    getattr(self.instance, "object_construction", "") if self.instance else "",
+                )
+                if not construction:
+                    raise serializers.ValidationError(
+                        {"object_construction": "Объектын хийцлэл сонгоно уу."}
+                    )
+                object_floors = attrs.get(
+                    "object_floors",
+                    getattr(self.instance, "object_floors", None) if self.instance else None,
+                )
+                if object_floors is None or object_floors == "":
+                    raise serializers.ValidationError(
+                        {"object_floors": "Объектын давхар оруулна уу."}
+                    )
+                electricity = attrs.get(
+                    "object_electricity",
+                    getattr(self.instance, "object_electricity", None) if self.instance else None,
+                )
+                if not electricity:
+                    raise serializers.ValidationError(
+                        {"object_electricity": "Тог цахилгаан сонгоно уу."}
+                    )
+                water = attrs.get(
+                    "object_water",
+                    getattr(self.instance, "object_water", None) if self.instance else None,
+                )
+                if not water:
+                    raise serializers.ValidationError(
+                        {"object_water": "Цэвэр бохир сонгоно уу."}
+                    )
+                heating = attrs.get(
+                    "object_heating",
+                    getattr(self.instance, "object_heating", None) if self.instance else None,
+                )
+                if not heating:
+                    raise serializers.ValidationError(
+                        {"object_heating": "Дулаан хангамж сонгоно уу."}
+                    )
+            else:
+                attrs.update(empty_object_details())
         else:
             attrs["has_object"] = False
+            attrs.update(empty_object_details())
 
         phone = attrs.get("contact_phone")
         if phone is not None:
@@ -392,13 +584,29 @@ class PropertyManageSerializer(serializers.ModelSerializer):
     land_use_type_display = serializers.CharField(
         source="get_land_use_type_display", read_only=True
     )
+    object_construction_display = serializers.CharField(
+        source="get_object_construction_display", read_only=True
+    )
+    object_electricity_display = serializers.CharField(
+        source="object_electricity_display", read_only=True
+    )
+    object_water_display = serializers.CharField(
+        source="object_water_display", read_only=True
+    )
+    object_heating_display = serializers.CharField(
+        source="object_heating_display", read_only=True
+    )
     thumbnail_url = serializers.SerializerMethodField()
     agent_detail = AgentSummarySerializer(source="agent", read_only=True)
     posted_by_detail = UserSerializer(source="posted_by", read_only=True)
     unofficial_addresses = serializers.JSONField(required=False)
     images = serializers.JSONField(required=False)
+    videos = serializers.JSONField(required=False)
     payment_terms = serializers.JSONField(required=False)
     view_directions = serializers.JSONField(required=False)
+    object_electricity = serializers.JSONField(required=False)
+    object_water = serializers.JSONField(required=False)
+    object_heating = serializers.JSONField(required=False)
 
     class Meta:
         model = Property
@@ -439,6 +647,19 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "land_use_type",
             "land_use_type_display",
             "has_object",
+            "object_area_m2",
+            "object_price",
+            "object_price_negotiable",
+            "object_year_built",
+            "object_construction",
+            "object_construction_display",
+            "object_floors",
+            "object_electricity",
+            "object_electricity_display",
+            "object_water",
+            "object_water_display",
+            "object_heating",
+            "object_heating_display",
             "contact_phone",
             "latitude",
             "longitude",
@@ -450,6 +671,7 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "thumbnail",
             "thumbnail_url",
             "images",
+            "videos",
             "listing_owner_type",
             "listing_owner_display",
             "agent",
@@ -475,6 +697,10 @@ class PropertyManageSerializer(serializers.ModelSerializer):
         "agent",
         "land_contract_start",
         "land_contract_end",
+        "object_area_m2",
+        "object_price",
+        "object_year_built",
+        "object_floors",
     )
 
     def to_internal_value(self, data):
@@ -516,6 +742,16 @@ class PropertyManageSerializer(serializers.ModelSerializer):
                 return [u.strip() for u in value.split(",") if u.strip()]
         return value or []
 
+    def validate_videos(self, value):
+        if isinstance(value, str):
+            import json
+
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return [u.strip() for u in value.split(",") if u.strip()]
+        return value or []
+
     def validate_view_directions(self, value):
         if value is None:
             return []
@@ -534,6 +770,19 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             if item not in cleaned:
                 cleaned.append(item)
         return cleaned
+
+    def validate_object_electricity(self, value):
+        return clean_choice_list(
+            value, Property.OBJECT_ELECTRICITY_CHOICES, "Тог цахилгаан"
+        )
+
+    def validate_object_water(self, value):
+        return clean_choice_list(value, Property.OBJECT_WATER_CHOICES, "Цэвэр бохир")
+
+    def validate_object_heating(self, value):
+        return clean_choice_list(
+            value, Property.OBJECT_HEATING_CHOICES, "Дулаан хангамж"
+        )
 
     def validate_visibility_scopes(self, value):
         if isinstance(value, str):
@@ -571,6 +820,26 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"listing_type": "Газар зөвхөн зарна байж болно."}
             )
+
+        if property_type != Property.PROPERTY_LAND:
+            attrs["has_object"] = False
+            attrs.update(empty_object_details())
+        else:
+            has_object = attrs.get(
+                "has_object",
+                getattr(self.instance, "has_object", False) if self.instance else False,
+            )
+            if has_object:
+                negotiable = attrs.get(
+                    "object_price_negotiable",
+                    getattr(self.instance, "object_price_negotiable", False)
+                    if self.instance
+                    else False,
+                )
+                if negotiable:
+                    attrs["object_price"] = None
+            elif "has_object" in attrs and not has_object:
+                attrs.update(empty_object_details())
         return attrs
 
     def create(self, validated_data):
