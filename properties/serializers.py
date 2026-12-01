@@ -319,6 +319,14 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             getattr(self.instance, "property_type", None) if self.instance else None,
         )
         if property_type == Property.PROPERTY_LAND:
+            listing_type = attrs.get(
+                "listing_type",
+                getattr(self.instance, "listing_type", None) if self.instance else None,
+            )
+            if listing_type == Property.LISTING_RENT:
+                raise serializers.ValidationError(
+                    {"listing_type": "Газар зөвхөн зарна байж болно."}
+                )
             land_right = attrs.get(
                 "land_right_type",
                 getattr(self.instance, "land_right_type", "") if self.instance else "",
@@ -549,6 +557,21 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             if item not in cleaned:
                 cleaned.append(item)
         return cleaned or [Property.VIS_PUBLIC]
+
+    def validate(self, attrs):
+        property_type = attrs.get(
+            "property_type",
+            getattr(self.instance, "property_type", None) if self.instance else None,
+        )
+        listing_type = attrs.get(
+            "listing_type",
+            getattr(self.instance, "listing_type", None) if self.instance else None,
+        )
+        if property_type == Property.PROPERTY_LAND and listing_type == Property.LISTING_RENT:
+            raise serializers.ValidationError(
+                {"listing_type": "Газар зөвхөн зарна байж болно."}
+            )
+        return attrs
 
     def create(self, validated_data):
         validated_data.setdefault("status", "active")
