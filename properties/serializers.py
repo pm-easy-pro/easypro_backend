@@ -470,65 +470,21 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
                 "has_object",
                 getattr(self.instance, "has_object", False) if self.instance else False,
             )
-            if has_object:
-                object_area = attrs.get(
-                    "object_area_m2",
-                    getattr(self.instance, "object_area_m2", None) if self.instance else None,
-                )
-                if object_area is None or object_area == "":
-                    raise serializers.ValidationError(
-                        {"object_area_m2": "Объектын хэмжээ оруулна уу."}
-                    )
-                object_year = attrs.get(
-                    "object_year_built",
-                    getattr(self.instance, "object_year_built", None) if self.instance else None,
-                )
-                if object_year is None or object_year == "":
-                    raise serializers.ValidationError(
-                        {"object_year_built": "Ашиглалтад орсон он оруулна уу."}
-                    )
-                construction = attrs.get(
-                    "object_construction",
-                    getattr(self.instance, "object_construction", "") if self.instance else "",
-                )
-                if not construction:
-                    raise serializers.ValidationError(
-                        {"object_construction": "Объектын хийцлэл сонгоно уу."}
-                    )
-                object_floors = attrs.get(
-                    "object_floors",
-                    getattr(self.instance, "object_floors", None) if self.instance else None,
-                )
-                if object_floors is None or object_floors == "":
-                    raise serializers.ValidationError(
-                        {"object_floors": "Объектын давхар оруулна уу."}
-                    )
-                electricity = attrs.get(
-                    "object_electricity",
-                    getattr(self.instance, "object_electricity", None) if self.instance else None,
-                )
-                if not electricity:
-                    raise serializers.ValidationError(
-                        {"object_electricity": "Тог цахилгаан сонгоно уу."}
-                    )
-                water = attrs.get(
-                    "object_water",
-                    getattr(self.instance, "object_water", None) if self.instance else None,
-                )
-                if not water:
-                    raise serializers.ValidationError(
-                        {"object_water": "Цэвэр бохир сонгоно уу."}
-                    )
-                heating = attrs.get(
-                    "object_heating",
-                    getattr(self.instance, "object_heating", None) if self.instance else None,
-                )
-                if not heating:
-                    raise serializers.ValidationError(
-                        {"object_heating": "Дулаан хангамж сонгоно уу."}
-                    )
-            else:
+            if not has_object:
                 attrs.update(empty_object_details())
+            else:
+                # Optional object details — empty values stay empty/null.
+                if attrs.get("object_area_m2") == "":
+                    attrs["object_area_m2"] = None
+                if attrs.get("object_year_built") == "":
+                    attrs["object_year_built"] = None
+                if attrs.get("object_floors") == "":
+                    attrs["object_floors"] = None
+                if attrs.get("object_construction") is None:
+                    attrs["object_construction"] = ""
+                attrs.setdefault("object_electricity", [])
+                attrs.setdefault("object_water", [])
+                attrs.setdefault("object_heating", [])
         else:
             attrs["has_object"] = False
             attrs.update(empty_object_details())
