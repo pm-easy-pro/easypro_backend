@@ -58,15 +58,9 @@ class PropertyListSerializer(serializers.ModelSerializer):
     object_construction_display = serializers.CharField(
         source="get_object_construction_display", read_only=True
     )
-    object_electricity_display = serializers.CharField(
-        source="object_electricity_display", read_only=True
-    )
-    object_water_display = serializers.CharField(
-        source="object_water_display", read_only=True
-    )
-    object_heating_display = serializers.CharField(
-        source="object_heating_display", read_only=True
-    )
+    object_electricity_display = serializers.SerializerMethodField()
+    object_water_display = serializers.SerializerMethodField()
+    object_heating_display = serializers.SerializerMethodField()
     thumbnail_url = serializers.SerializerMethodField()
     location_detail = LocationSerializer(source="location", read_only=True)
     agent_detail = PropertyAgentSerializer(source="agent", read_only=True)
@@ -143,6 +137,15 @@ class PropertyListSerializer(serializers.ModelSerializer):
 
     def get_view_directions_display(self, obj):
         return obj.view_directions_display
+
+    def get_object_electricity_display(self, obj):
+        return obj.object_electricity_display
+
+    def get_object_water_display(self, obj):
+        return obj.object_water_display
+
+    def get_object_heating_display(self, obj):
+        return obj.object_heating_display
 
     def get_thumbnail_url(self, obj):
         request = self.context.get("request")
@@ -563,15 +566,9 @@ class PropertyManageSerializer(serializers.ModelSerializer):
     object_construction_display = serializers.CharField(
         source="get_object_construction_display", read_only=True
     )
-    object_electricity_display = serializers.CharField(
-        source="object_electricity_display", read_only=True
-    )
-    object_water_display = serializers.CharField(
-        source="object_water_display", read_only=True
-    )
-    object_heating_display = serializers.CharField(
-        source="object_heating_display", read_only=True
-    )
+    object_electricity_display = serializers.SerializerMethodField()
+    object_water_display = serializers.SerializerMethodField()
+    object_heating_display = serializers.SerializerMethodField()
     thumbnail_url = serializers.SerializerMethodField()
     agent_detail = AgentSummarySerializer(source="agent", read_only=True)
     posted_by_detail = UserSerializer(source="posted_by", read_only=True)
@@ -695,6 +692,15 @@ class PropertyManageSerializer(serializers.ModelSerializer):
         if obj.images:
             return obj.images[0]
         return None
+
+    def get_object_electricity_display(self, obj):
+        return obj.object_electricity_display
+
+    def get_object_water_display(self, obj):
+        return obj.object_water_display
+
+    def get_object_heating_display(self, obj):
+        return obj.object_heating_display
 
     def validate_unofficial_addresses(self, value):
         if isinstance(value, str):
