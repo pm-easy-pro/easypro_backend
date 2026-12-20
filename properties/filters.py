@@ -1,7 +1,36 @@
+import re
+
 from django.db.models import Q
 from django_filters import rest_framework as filters
 
 from .models import Property
+
+
+# Хайлтын үгээр ангилал таних: "оффис", "газар", "хаус" гэх мэт.
+PROPERTY_TYPE_SEARCH_ALIASES = {
+    Property.PROPERTY_LAND: ["газар", "land"],
+    Property.PROPERTY_APARTMENT: ["орон сууц", "байр", "apartment"],
+    Property.PROPERTY_HOUSE: ["хаус", "аос", "амины", "house"],
+    Property.PROPERTY_COMMERCIAL: ["үйлчилгээний талбай", "үйлчилгээ", "commercial"],
+    Property.PROPERTY_OBJECT: ["объект", "object"],
+    Property.PROPERTY_OFFICE: ["оффис", "офис", "office"],
+}
+
+
+def property_types_matching(text: str) -> list[str]:
+    """Хайлтын текстэд ангиллын нэр орсон бол тэр ангиллуудыг буцаана."""
+    needle = (text or "").strip().lower()
+    if len(needle) < 3:
+        return []
+    matched = []
+    for value, aliases in PROPERTY_TYPE_SEARCH_ALIASES.items():
+        for alias in aliases:
+            # Бүтэн үгээр ("оффис зарна") эсвэл бичиж буй эхлэлээр ("оффи").
+            whole_word = re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", needle)
+            if whole_word or alias.startswith(needle):
+                matched.append(value)
+                break
+    return matched
 
 
 class PropertyFilter(filters.FilterSet):
@@ -68,16 +97,21 @@ class PropertyFilter(filters.FilterSet):
         return queryset.filter(q).distinct()
 
     def filter_search(self, queryset, name, value):
+        value = (value or "").strip()
         if not value:
             return queryset
-        return queryset.filter(
+        q = (
             Q(title__icontains=value)
             | Q(description__icontains=value)
             | Q(official_address__icontains=value)
             | Q(unofficial_addresses__icontains=value)
             | Q(district__icontains=value)
             | Q(location__aliases__name__icontains=value)
-        ).distinct()
+        )
+        matched_types = property_types_matching(value)
+        if matched_types:
+            q |= Q(property_type__in=matched_types)
+        return queryset.filter(q).distinct()
 
     def filter_mine(self, queryset, name, value):
         if not value:
