@@ -137,3 +137,52 @@ class PropertyManageAgentFilterTests(TestCase):
 
         self.assertEqual(titles(agent=str(member.id)), {"member"})
         self.assertEqual(titles(organization=str(org.id)), {"org", "member"})
+
+
+class PropertySlugTests(TestCase):
+    def setUp(self):
+        self.prop = Property.objects.create(
+            title="3 өрөө байр, Зайсан",
+            description="d",
+            condition="good",
+            district="khan_uul",
+            official_address="Хан-Уул",
+            price=100,
+            area_m2=50,
+            listing_type="sell",
+            property_type="apartment",
+        )
+        self.client = APIClient()
+
+    def get(self, ref):
+        return self.client.get(f"/api/properties/{ref}/", SERVER_NAME="localhost")
+
+    def test_slug_is_transliterated_title_plus_public_id(self):
+        self.assertEqual(len(self.prop.public_id), 8)
+        self.assertEqual(self.prop.slug, f"3-oroo-bair-zaisan-{self.prop.public_id}")
+
+    def test_detail_by_slug_and_by_public_id(self):
+        for ref in (self.prop.slug, self.prop.public_id, f"old-title-{self.prop.public_id}"):
+            res = self.get(ref)
+            self.assertEqual(res.status_code, 200, ref)
+            self.assertEqual(res.json()["slug"], self.prop.slug)
+
+    def test_legacy_numeric_id_still_resolves(self):
+        res = self.get(self.prop.pk)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["slug"], self.prop.slug)
+
+    def test_unknown_ref_is_404(self):
+        self.assertEqual(self.get("no-such-listing").status_code, 404)
+        self.assertEqual(self.get("abc-zzzzzzzz").status_code, 404)
+
+    def test_public_ids_are_unique(self):
+        other = Property.objects.get(pk=self.prop.pk)
+        other.pk = None
+        other.public_id = Property._meta.get_field("public_id").get_default()
+        other.save()
+        self.assertNotEqual(other.public_id, self.prop.public_id)
+
+    def test_list_includes_slug(self):
+        res = self.client.get("/api/properties/", SERVER_NAME="localhost")
+        self.assertEqual(res.json()["results"][0]["slug"], self.prop.slug)

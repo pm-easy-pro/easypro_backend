@@ -2,6 +2,8 @@ from django.db import models
 
 from common.models import BaseModel
 
+from .slugs import build_slug, generate_public_id
+
 
 def default_visibility_scopes():
     return ["public"]
@@ -48,6 +50,13 @@ class Property(BaseModel):
         ("archived", "Архив"),
     ]
 
+    public_id = models.CharField(
+        max_length=12,
+        unique=True,
+        editable=False,
+        default=generate_public_id,
+        help_text="Холбоосонд харагдах санамсаргүй ID",
+    )
     title = models.CharField(max_length=255)
     description = models.TextField()
 
@@ -371,6 +380,10 @@ class Property(BaseModel):
         ordering = ["-created_at"]
         verbose_name = "Үл хөдлөх хөрөнгө"
         verbose_name_plural = "Үл хөдлөх хөрөнгүүд"
+
+    @property
+    def slug(self):
+        return build_slug(self.title, self.public_id)
 
     def get_view_direction_labels(self):
         labels = dict(self.VIEW_DIRECTION_CHOICES)

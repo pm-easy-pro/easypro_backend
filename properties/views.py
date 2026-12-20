@@ -4,6 +4,8 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.db.models import Case, Count, F, IntegerField, Max, Min, Q, Value, When
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
@@ -27,6 +29,7 @@ from locations.models import Location
 
 from .filters import ORDERING_MAP, PropertyFilter, PropertyManageFilter
 from .models import Property, PropertyViewEvent
+from .slugs import parse_ref
 from .serializers import (
     PropertyCreateSerializer,
     PropertyDetailSerializer,
@@ -182,6 +185,14 @@ class PropertyDetailView(generics.RetrieveAPIView):
         return Property.objects.filter(is_active=True).select_related(
             "location", "agent", "agent__organization", "posted_by"
         )
+
+    def get_object(self):
+        # `ref` is "<slug>-<public_id>", a bare public_id, or a legacy numeric
+        # pk (old shared links; the frontend redirects those to the slug URL).
+        kind, value = parse_ref(self.kwargs.get("ref", ""))
+        if kind is None:
+            raise Http404
+        return get_object_or_404(self.get_queryset(), **{kind: value})
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()

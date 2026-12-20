@@ -139,10 +139,14 @@ class PropertyListSerializer(PromotionFieldsMixin, serializers.ModelSerializer):
     location_detail = LocationSerializer(source="location", read_only=True)
     agent_detail = PropertyAgentSerializer(source="agent", read_only=True)
 
+    slug = serializers.CharField(read_only=True)
+
     class Meta:
         model = Property
         fields = [
             "id",
+            "public_id",
+            "slug",
             "title",
             "listing_type",
             "listing_type_display",
@@ -278,11 +282,14 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
     object_year_built = serializers.IntegerField(required=False, allow_null=True)
     object_floors = serializers.IntegerField(required=False, allow_null=True)
     room_count = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    slug = serializers.CharField(read_only=True)
 
     class Meta:
         model = Property
         fields = [
             "id",
+            "public_id",
+            "slug",
             "title",
             "description",
             "listing_type",
@@ -587,6 +594,7 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
 
 
 class PropertyManageSerializer(PromotionFieldsMixin, serializers.ModelSerializer):
+    slug = serializers.CharField(read_only=True)
     listing_type_display = serializers.CharField(source="get_listing_type_display", read_only=True)
     property_type_display = serializers.CharField(source="get_property_type_display", read_only=True)
     condition_display = serializers.CharField(source="get_condition_display", read_only=True)
@@ -623,6 +631,8 @@ class PropertyManageSerializer(PromotionFieldsMixin, serializers.ModelSerializer
         model = Property
         fields = [
             "id",
+            "public_id",
+            "slug",
             "title",
             "description",
             "listing_type",
