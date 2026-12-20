@@ -1,7 +1,36 @@
+import re
+
 from django.db.models import Q
 from django_filters import rest_framework as filters
 
 from .models import Property
+
+
+# Хайлтын үгээр ангилал таних: "оффис", "газар", "хаус" гэх мэт.
+PROPERTY_TYPE_SEARCH_ALIASES = {
+    Property.PROPERTY_LAND: ["газар", "land"],
+    Property.PROPERTY_APARTMENT: ["орон сууц", "байр", "apartment"],
+    Property.PROPERTY_HOUSE: ["хаус", "аос", "амины", "house"],
+    Property.PROPERTY_COMMERCIAL: ["үйлчилгээний талбай", "үйлчилгээ", "commercial"],
+    Property.PROPERTY_OBJECT: ["объект", "object"],
+    Property.PROPERTY_OFFICE: ["оффис", "офис", "office"],
+}
+
+
+def property_types_matching(text: str) -> list[str]:
+    """Хайлтын текстэд ангиллын нэр орсон бол тэр ангиллуудыг буцаана."""
+    needle = (text or "").strip().lower()
+    if len(needle) < 3:
+        return []
+    matched = []
+    for value, aliases in PROPERTY_TYPE_SEARCH_ALIASES.items():
+        for alias in aliases:
+            # Бүтэн үгээр ("оффис зарна") эсвэл бичиж буй эхлэлээр ("оффи").
+            whole_word = re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", needle)
+            if whole_word or alias.startswith(needle):
+                matched.append(value)
+                break
+    return matched
 
 
 class PropertyFilter(filters.FilterSet):
@@ -27,6 +56,24 @@ class PropertyFilter(filters.FilterSet):
     mine = filters.BooleanFilter(method="filter_mine")
     exclude_property_type = filters.CharFilter(method="filter_exclude_property_type")
 
+    # Үндсэн баганын нэмэлт шүүлтүүр (ангилал бүрийн шүүлтүүрт хэрэглэнэ)
+    year_built_min = filters.NumberFilter(field_name="year_built", lookup_expr="gte")
+    year_built_max = filters.NumberFilter(field_name="year_built", lookup_expr="lte")
+    floor_min = filters.NumberFilter(field_name="floor", lookup_expr="gte")
+    floor_max = filters.NumberFilter(field_name="floor", lookup_expr="lte")
+    total_floor_min = filters.NumberFilter(field_name="total_floor", lookup_expr="gte")
+    total_floor_max = filters.NumberFilter(field_name="total_floor", lookup_expr="lte")
+    bathroom_count_min = filters.NumberFilter(field_name="bathroom_count", lookup_expr="gte")
+    building_type_in = filters.CharFilter(method="filter_csv_in", field_name="building_type")
+    condition_in = filters.CharFilter(method="filter_csv_in", field_name="condition")
+    land_right_type = filters.CharFilter(method="filter_csv_in", field_name="land_right_type")
+    land_use_type = filters.CharFilter(method="filter_csv_in", field_name="land_use_type")
+    garage = filters.BooleanFilter(field_name="garage")
+    balcony = filters.BooleanFilter(field_name="balcony")
+    furnished = filters.BooleanFilter(field_name="furnished")
+    has_elevator = filters.BooleanFilter(field_name="has_elevator")
+    view_directions = filters.CharFilter(method="filter_view_directions")
+
     class Meta:
         model = Property
         fields = [
@@ -36,6 +83,25 @@ class PropertyFilter(filters.FilterSet):
             "condition",
             "room_count",
         ]
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        return apply_spec_filters(queryset, self.data)
+
+    def filter_csv_in(self, queryset, name, value):
+        values = [v.strip() for v in str(value).split(",") if v.strip()]
+        if not values:
+            return queryset
+        return queryset.filter(**{f"{name}__in": values})
+
+    def filter_view_directions(self, queryset, name, value):
+        values = [v.strip() for v in str(value).split(",") if v.strip()]
+        if not values:
+            return queryset
+        q = Q()
+        for v in values:
+            q |= Q(view_directions__contains=[v])
+        return queryset.filter(q)
 
     def filter_location(self, queryset, name, value):
         return self._filter_by_location_terms(queryset, [value])
@@ -68,16 +134,21 @@ class PropertyFilter(filters.FilterSet):
         return queryset.filter(q).distinct()
 
     def filter_search(self, queryset, name, value):
+        value = (value or "").strip()
         if not value:
             return queryset
-        return queryset.filter(
+        q = (
             Q(title__icontains=value)
             | Q(description__icontains=value)
             | Q(official_address__icontains=value)
             | Q(unofficial_addresses__icontains=value)
             | Q(district__icontains=value)
             | Q(location__aliases__name__icontains=value)
-        ).distinct()
+        )
+        matched_types = property_types_matching(value)
+        if matched_types:
+            q |= Q(property_type__in=matched_types)
+        return queryset.filter(q).distinct()
 
     def filter_mine(self, queryset, name, value):
         if not value:
@@ -94,6 +165,54 @@ class PropertyFilter(filters.FilterSet):
         if not value:
             return queryset
         return queryset.exclude(property_type=value)
+
+
+SPEC_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+SPEC_MAX_PARAMS = 20
+
+
+def apply_spec_filters(queryset, params):
+    """`specs` JSON дээрх ангиллын шүүлтүүр.
+
+    - `spec_<key>=a,b`      — утга нь a эсвэл b (chips / select)
+    - `spec_<key>_all=a,b`  — жагсаалт a болон b-г хоёуланг агуулсан (онцлог)
+    - `spec_<key>_min=10`   — тоон утга >= 10
+    - `spec_<key>_max=99`   — тоон утга <= 99
+    Түлхүүрийг regex-ээр шалгадаг тул ORM-ийн замд зөвхөн аюулгүй нэр орно.
+    """
+    used = 0
+    for raw_key in list(params.keys()):
+        if not raw_key.startswith("spec_") or used >= SPEC_MAX_PARAMS:
+            continue
+        value = params.get(raw_key)
+        if value in (None, ""):
+            continue
+        name = raw_key[len("spec_"):]
+        mode = "in"
+        for suffix in ("_all", "_min", "_max"):
+            if name.endswith(suffix):
+                name, mode = name[: -len(suffix)], suffix[1:]
+                break
+        if not SPEC_KEY_RE.match(name) or "__" in name:
+            continue
+        used += 1
+        if mode in ("min", "max"):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            lookup = "gte" if mode == "min" else "lte"
+            queryset = queryset.filter(**{f"specs__{name}__{lookup}": number})
+            continue
+        values = [v.strip() for v in str(value).split(",") if v.strip()][:20]
+        if not values:
+            continue
+        if mode == "all":
+            for v in values:
+                queryset = queryset.filter(**{f"specs__{name}__contains": v})
+        else:
+            queryset = queryset.filter(**{f"specs__{name}__in": values})
+    return queryset
 
 
 ORDERING_MAP = {

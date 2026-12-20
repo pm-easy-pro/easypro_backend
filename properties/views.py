@@ -82,9 +82,11 @@ def get_related_properties(property_obj, limit=8):
 
 
 class PropertyListCreateView(generics.ListCreateAPIView):
-    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
+    # `search` is handled by PropertyFilter.filter_search (addresses, location
+    # aliases, category names). DRF SearchFilter also reads `search` and would
+    # AND its narrower title/description match on top, hiding valid results.
+    filter_backends = [DjangoFilterBackend]
     filterset_class = PropertyFilter
-    search_fields = ["title", "description", "official_address", "district"]
 
     def get_permissions(self):
         if self.request.method == "POST":
