@@ -281,6 +281,15 @@ class Property(BaseModel):
         help_text="Энэ зар дээр харагдах утас",
     )
 
+    specs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Ангиллын нэмэлт мэдээлэл (Хаус, Үйлчилгээний талбай, Объект, Оффис): "
+            "түлхүүр нь frontend-ийн category-specs схемээс."
+        ),
+    )
+
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
 
