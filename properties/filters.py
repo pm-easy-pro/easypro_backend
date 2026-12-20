@@ -223,3 +223,29 @@ ORDERING_MAP = {
     "area_desc": "-area_m2",
     "most_viewed": "-views_count",
 }
+
+
+class PropertyManageFilter(filters.FilterSet):
+    """Dashboard-ын зарын жагсаалтын шүүлтүүр (`/properties/manage/`)."""
+
+    internal = filters.BooleanFilter(method="filter_internal")
+    older_than_days = filters.NumberFilter(method="filter_older_than_days")
+
+    class Meta:
+        model = Property
+        fields = ["listing_type", "property_type", "status", "is_vip", "is_verified", "district"]
+
+    def filter_internal(self, queryset, name, value):
+        # Дотоод зар = нийтэд (public) харагддаггүй зар.
+        public = Q(visibility_scopes__contains=Property.VIS_PUBLIC)
+        return queryset.exclude(public) if value else queryset.filter(public)
+
+    def filter_older_than_days(self, queryset, name, value):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        days = int(value)
+        if days <= 0:
+            return queryset
+        return queryset.filter(created_at__lte=timezone.now() - timedelta(days=days))

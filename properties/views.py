@@ -25,7 +25,7 @@ from accounts.permissions import (
 )
 from locations.models import Location
 
-from .filters import ORDERING_MAP, PropertyFilter
+from .filters import ORDERING_MAP, PropertyFilter, PropertyManageFilter
 from .models import Property, PropertyViewEvent
 from .serializers import (
     PropertyCreateSerializer,
@@ -334,7 +334,7 @@ class PropertyManageListCreateView(generics.ListCreateAPIView):
     serializer_class = PropertyManageSerializer
     permission_classes = [IsAuthenticatedManageUser]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
-    filterset_fields = ["listing_type", "property_type", "status", "is_vip", "is_verified", "district"]
+    filterset_class = PropertyManageFilter
     search_fields = ["title", "official_address", "district", "description"]
 
     def get_queryset(self):
