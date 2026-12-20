@@ -22,12 +22,14 @@ class Property(BaseModel):
     PROPERTY_OFFICE = "office"
     PROPERTY_COMMERCIAL = "commercial"
     PROPERTY_LAND = "land"
+    PROPERTY_OBJECT = "object"
     PROPERTY_CHOICES = [
-        (PROPERTY_APARTMENT, "Орон сууц"),
-        (PROPERTY_HOUSE, "Гэр"),
-        (PROPERTY_OFFICE, "Оффис"),
-        (PROPERTY_COMMERCIAL, "Үйлчилгээний байр"),
         (PROPERTY_LAND, "Газар"),
+        (PROPERTY_APARTMENT, "Орон сууц"),
+        (PROPERTY_HOUSE, "Хаус АОС"),
+        (PROPERTY_COMMERCIAL, "Үйлчилгээний талбай"),
+        (PROPERTY_OBJECT, "Объект"),
+        (PROPERTY_OFFICE, "Оффис"),
     ]
 
     CONDITION_CHOICES = [
