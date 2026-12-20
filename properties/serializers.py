@@ -85,7 +85,37 @@ def clean_specs(value):
     return cleaned
 
 
-class PropertyListSerializer(serializers.ModelSerializer):
+def _promo_active(value):
+    from django.utils import timezone
+
+    return bool(value and value > timezone.now())
+
+
+class PromotionFieldsMixin(serializers.Serializer):
+    """Сурталчилгааны төлөв (Онцгой, Яаралтай, VIP) — карт дээр шошго харуулахад."""
+
+    is_featured = serializers.SerializerMethodField()
+    is_urgent = serializers.SerializerMethodField()
+
+    def get_is_featured(self, obj):
+        return _promo_active(getattr(obj, "featured_until", None))
+
+    def get_is_urgent(self, obj):
+        return _promo_active(getattr(obj, "urgent_until", None))
+
+
+PROMO_FIELDS = [
+    "is_featured",
+    "is_urgent",
+    "bumped_at",
+    "urgent_until",
+    "featured_until",
+    "vip_until",
+    "expires_at",
+]
+
+
+class PropertyListSerializer(PromotionFieldsMixin, serializers.ModelSerializer):
     listing_type_display = serializers.CharField(source="get_listing_type_display", read_only=True)
     property_type_display = serializers.CharField(source="get_property_type_display", read_only=True)
     condition_display = serializers.CharField(source="get_condition_display", read_only=True)
@@ -178,6 +208,7 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "videos",
             "visibility_scopes",
             "created_at",
+            *PROMO_FIELDS,
         ]
 
     def get_view_directions_display(self, obj):
@@ -555,7 +586,7 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
-class PropertyManageSerializer(serializers.ModelSerializer):
+class PropertyManageSerializer(PromotionFieldsMixin, serializers.ModelSerializer):
     listing_type_display = serializers.CharField(source="get_listing_type_display", read_only=True)
     property_type_display = serializers.CharField(source="get_property_type_display", read_only=True)
     condition_display = serializers.CharField(source="get_condition_display", read_only=True)
@@ -662,8 +693,18 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "is_active",
             "created_at",
             "updated_at",
+            *PROMO_FIELDS,
         ]
-        read_only_fields = ["views_count", "created_at", "updated_at"]
+        read_only_fields = [
+            "views_count",
+            "created_at",
+            "updated_at",
+            "bumped_at",
+            "urgent_until",
+            "featured_until",
+            "vip_until",
+            "expires_at",
+        ]
 
     OPTIONAL_EMPTY_TO_NULL = (
         "floor",

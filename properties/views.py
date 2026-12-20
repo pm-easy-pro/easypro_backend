@@ -4,8 +4,8 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import Count, F, Max, Min, Q
-from django.db.models.functions import TruncDate
+from django.db.models import Case, Count, F, IntegerField, Max, Min, Q, Value, When
+from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, generics, permissions, status
@@ -34,6 +34,7 @@ from .serializers import (
     PropertyManageSerializer,
 )
 from .uploads import save_uploaded_images, save_uploaded_videos
+from subscriptions import services as billing
 
 VIEW_DEBOUNCE_MINUTES = 5
 ANON_VIEWER_KEY_RE = re.compile(r"^a:[0-9a-fA-F-]{8,64}$")
@@ -70,6 +71,44 @@ def _normalize_anon_viewer_key(raw: str | None) -> str | None:
     return None
 
 
+def with_promotion_ordering(qs, order_field="-created_at"):
+    """VIP → Онцгой → бусад; дотроо сэргээсэн (bumped_at) огноогоор шинэ нь эхэнд."""
+    now = timezone.now()
+    qs = qs.annotate(
+        promo_rank=Case(
+            When(vip_until__gt=now, then=Value(2)),
+            When(is_vip=True, vip_until__isnull=True, then=Value(2)),
+            When(featured_until__gt=now, then=Value(1)),
+            default=Value(0),
+            output_field=IntegerField(),
+        ),
+        sort_at=Coalesce("bumped_at", "created_at"),
+    )
+    if order_field == "-created_at":
+        return qs.order_by("-promo_rank", "-sort_at")
+    return qs.order_by("-promo_rank", order_field)
+
+
+def _raise_limit(exc):
+    from rest_framework.exceptions import ValidationError
+
+    raise ValidationError({"detail": exc.message, "code": exc.code})
+
+
+def enforce_create_limits(user, validated_data):
+    """Багцын хязгаар шалгаж, зарын дуусах хугацааг буцаана."""
+    if user.is_staff:
+        return None
+    plan = billing.get_plan_for_user(user)
+    try:
+        billing.check_can_create_listing(
+            user, plan, validated_data.get("images"), validated_data.get("videos")
+        )
+    except billing.LimitError as exc:
+        _raise_limit(exc)
+    return billing.listing_expiry_for(plan)
+
+
 def get_related_properties(property_obj, limit=8):
     qs = public_properties_queryset().filter(
         property_type=property_obj.property_type,
@@ -103,9 +142,10 @@ class PropertyListCreateView(generics.ListCreateAPIView):
                 qs = Property.objects.none()
         else:
             qs = public_properties_queryset()
+        billing.clear_expired_vip()
         ordering = self.request.query_params.get("ordering")
         order_field = ORDERING_MAP.get(ordering, "-created_at") if ordering else "-created_at"
-        return qs.order_by("-is_vip", order_field)
+        return with_promotion_ordering(qs, order_field)
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -130,7 +170,8 @@ class PropertyListCreateView(generics.ListCreateAPIView):
             if profile and profile.agent_type == Agent.TYPE_ORGANIZATION:
                 agent = profile
 
-        serializer.save(posted_by=user, agent=agent)
+        expires_at = enforce_create_limits(user, serializer.validated_data)
+        serializer.save(posted_by=user, agent=agent, expires_at=expires_at)
 
 
 class PropertyDetailView(generics.RetrieveAPIView):
@@ -353,6 +394,8 @@ class PropertyManageListCreateView(generics.ListCreateAPIView):
             serializer.save(posted_by=user)
             return
 
+        expires_at = enforce_create_limits(user, serializer.validated_data)
+
         if org:
             if owner_type == Property.LISTING_OWNER_COMPANY or not agent:
                 agent = org
@@ -365,6 +408,7 @@ class PropertyManageListCreateView(generics.ListCreateAPIView):
                 agent=agent,
                 listing_owner_type=owner_type,
                 is_verified=False,
+                expires_at=expires_at,
             )
             return
 
@@ -374,6 +418,7 @@ class PropertyManageListCreateView(generics.ListCreateAPIView):
                 agent=profile,
                 listing_owner_type=Property.LISTING_OWNER_AGENT,
                 is_verified=False,
+                expires_at=expires_at,
             )
             return
 
@@ -382,6 +427,7 @@ class PropertyManageListCreateView(generics.ListCreateAPIView):
             agent=None,
             listing_owner_type=Property.LISTING_OWNER_OWNER,
             is_verified=False,
+            expires_at=expires_at,
         )
 
 
@@ -399,8 +445,19 @@ class PropertyManageDetailView(generics.RetrieveUpdateDestroyAPIView):
             return
 
         serializer.validated_data.pop("is_verified", None)
-        if not get_company_admin_org(user):
-            serializer.validated_data.pop("is_vip", None)
+        # VIP зөвхөн төлбөр/кредитээр (subscriptions/promote) идэвхжинэ.
+        serializer.validated_data.pop("is_vip", None)
+
+        if "images" in serializer.validated_data or "videos" in serializer.validated_data:
+            plan = billing.get_plan_for_user(user)
+            try:
+                billing.check_listing_media(
+                    plan,
+                    serializer.validated_data.get("images"),
+                    serializer.validated_data.get("videos"),
+                )
+            except billing.LimitError as exc:
+                _raise_limit(exc)
 
         agent = serializer.validated_data.get("agent", serializer.instance.agent)
         org = get_company_admin_org(user)
@@ -421,6 +478,37 @@ class PropertyManageDetailView(generics.RetrieveUpdateDestroyAPIView):
         instance.is_active = False
         instance.status = "archived"
         instance.save(update_fields=["is_active", "status", "updated_at"])
+
+
+class PropertyRenewView(APIView):
+    """Хугацаа дууссан (эсвэл дуусах гэж буй) зарыг багцын хугацаагаар сунгана."""
+
+    permission_classes = [IsAuthenticatedManageUser]
+
+    def post(self, request, pk):
+        prop = scoped_properties_queryset(request.user).filter(pk=pk).first()
+        if not prop or not user_can_manage_property(request.user, prop):
+            return Response({"detail": "Зар олдсонгүй."}, status=status.HTTP_404_NOT_FOUND)
+        plan = billing.get_plan_for_user(request.user)
+        if not request.user.is_staff and prop.is_expired:
+            # Дууссан зар дахин идэвхтэй тоонд орно — хязгаар шалгана.
+            try:
+                billing.check_can_create_listing(request.user, plan)
+            except billing.LimitError as exc:
+                _raise_limit(exc)
+        prop.expires_at = billing.listing_expiry_for(plan)
+        fields = ["expires_at", "updated_at"]
+        if prop.status == "archived" or not prop.is_active:
+            prop.status = "active"
+            prop.is_active = True
+            fields += ["status", "is_active"]
+        prop.save(update_fields=fields)
+        return Response(
+            {
+                "message": f"Зар {plan.listing_duration_days} хоногоор сунгагдлаа.",
+                "expires_at": prop.expires_at,
+            }
+        )
 
 
 class LocationListView(generics.ListAPIView):

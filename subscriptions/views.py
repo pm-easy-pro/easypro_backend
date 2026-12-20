@@ -7,8 +7,11 @@ from rest_framework.views import APIView
 
 from accounts.models import Agent
 
-from .models import Subscription, SubscriptionPackage
+from . import services
+from .models import Order, PromotionProduct, Subscription, SubscriptionPackage
 from .serializers import (
+    OrderSerializer,
+    PromotionProductSerializer,
     SubscribeSerializer,
     SubscriptionPackageManageSerializer,
     SubscriptionPackageSerializer,
@@ -73,12 +76,24 @@ class MySubscriptionView(APIView):
             {
                 "subscription": SubscriptionSerializer(subscription).data if subscription else None,
                 "usage": SubscriptionUsageSerializer(usage).data,
+                "plan": services.usage_summary(request.user),
+                "pending_orders": OrderSerializer(
+                    Order.objects.filter(
+                        user=request.user,
+                        status=Order.STATUS_PENDING,
+                        order_type=Order.TYPE_SUBSCRIPTION,
+                    ).select_related("package", "agent", "user")[:5],
+                    many=True,
+                ).data,
+                "payment": services.payment_instructions(),
                 "agent_type": agent.agent_type,
             }
         )
 
 
 class SubscribeView(APIView):
+    """Багц сонгоход төлбөрийн захиалга үүснэ; төлбөр баталгаажсаны дараа багц идэвхжинэ."""
+
     def post(self, request):
         agent = get_agent_for_user(request.user)
         if not agent:
@@ -90,28 +105,41 @@ class SubscribeView(APIView):
         serializer = SubscribeSerializer(data=request.data, context={"agent": agent})
         serializer.is_valid(raise_exception=True)
         package = serializer.context["package"]
+        billing_period = serializer.validated_data["billing_period"]
+        amount = package.price_for(billing_period) or 0
 
-        existing = Subscription.get_active_for_agent(agent)
-        if existing:
-            existing.status = Subscription.STATUS_CANCELLED
-            existing.cancelled_at = timezone.now()
-            existing.auto_renew = False
-            existing.save(update_fields=["status", "cancelled_at", "auto_renew", "updated_at"])
+        if amount <= 0:
+            # Free багц: төлбөртэй багцыг цуцалж Free руу шилжинэ.
+            existing = Subscription.get_active_for_agent(agent)
+            if existing:
+                existing.status = Subscription.STATUS_CANCELLED
+                existing.cancelled_at = timezone.now()
+                existing.auto_renew = False
+                existing.save(update_fields=["status", "cancelled_at", "auto_renew", "updated_at"])
+            return Response({"message": f"«{package.name}» багц руу шилжлээ.", "order": None})
 
-        now = timezone.now()
-        subscription = Subscription.objects.create(
+        # Өмнөх хүлээгдэж буй багцын захиалгыг цуцална (нэг л идэвхтэй нэхэмжлэх).
+        Order.objects.filter(
+            user=request.user,
+            order_type=Order.TYPE_SUBSCRIPTION,
+            status=Order.STATUS_PENDING,
+        ).update(status=Order.STATUS_CANCELLED, updated_at=timezone.now())
+
+        period_label = "жил" if billing_period == SubscriptionPackage.BILLING_YEARLY else "сар"
+        order = Order.objects.create(
+            user=request.user,
             agent=agent,
+            order_type=Order.TYPE_SUBSCRIPTION,
             package=package,
-            status=Subscription.STATUS_ACTIVE,
-            started_at=now,
-            expires_at=now + timedelta(days=package.get_period_days()),
-            auto_renew=True,
+            billing_period=billing_period,
+            amount=amount,
+            description=f"{package.name} багц — 1 {period_label}",
         )
-
         return Response(
             {
-                "message": f"«{package.name}» багц амжилттай идэвхжлээ.",
-                "subscription": SubscriptionSerializer(subscription).data,
+                "message": f"«{package.name}» багцын захиалга үүслээ. Төлбөр орсны дараа идэвхжинэ.",
+                "order": OrderSerializer(order).data,
+                "payment": services.payment_instructions(),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -155,3 +183,233 @@ class SubscriptionHistoryView(generics.ListAPIView):
 class DashboardStatsView(APIView):
     def get(self, request):
         return Response(get_dashboard_stats(request.user))
+
+
+class UsageView(APIView):
+    """Нэвтэрсэн хэрэглэгчийн (эзэн, агент, байгууллага) багцын хязгаар, кредит."""
+
+    def get(self, request):
+        return Response(services.usage_summary(request.user))
+
+
+class PromotionProductListView(generics.ListAPIView):
+    serializer_class = PromotionProductSerializer
+    permission_classes = [permissions.AllowAny]
+    pagination_class = None
+
+    def get_queryset(self):
+        return PromotionProduct.objects.filter(is_active=True)
+
+
+class PromotionProductManageListView(generics.ListCreateAPIView):
+    serializer_class = PromotionProductSerializer
+    permission_classes = [IsStaffUser]
+    pagination_class = None
+    queryset = PromotionProduct.objects.all()
+
+
+class PromotionProductManageDetailView(generics.RetrieveUpdateAPIView):
+    serializer_class = PromotionProductSerializer
+    permission_classes = [IsStaffUser]
+    queryset = PromotionProduct.objects.all()
+
+
+class PromoteListingView(APIView):
+    """
+    Зар сурталчлах. Багцын эрх эсвэл худалдаж авсан кредит байвал шууд хэрэглэнэ,
+    үгүй бол тухайн бүтээгдэхүүний төлбөрийн захиалга үүсгэнэ.
+    Body: {property_id, kind} эсвэл {property_id, product_code}; pay=true бол кредит хэрэглэхгүй.
+    """
+
+    def post(self, request):
+        from accounts.permissions import user_can_manage_property
+        from properties.models import Property
+
+        prop = Property.objects.filter(pk=request.data.get("property_id")).first()
+        if not prop or not user_can_manage_property(request.user, prop):
+            return Response({"detail": "Зар олдсонгүй."}, status=status.HTTP_404_NOT_FOUND)
+        if not prop.is_active or prop.status != "active":
+            return Response(
+                {"detail": "Зөвхөн идэвхтэй зарыг сурталчилна."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        code = request.data.get("product_code")
+        kind = request.data.get("kind")
+        products = PromotionProduct.objects.filter(is_active=True, quantity=1)
+        product = products.filter(code=code).first() if code else products.filter(kind=kind).first()
+        if not product:
+            return Response({"detail": "Бүтээгдэхүүн олдсонгүй."}, status=status.HTTP_400_BAD_REQUEST)
+
+        pay = str(request.data.get("pay", "")).lower() in ("1", "true", "yes")
+        if not pay:
+            promo = services.promote_with_credit(request.user, prop, product.kind)
+            if promo:
+                return Response(
+                    {
+                        "message": f"«{product.name}» амжилттай идэвхжлээ.",
+                        "applied": True,
+                        "order": None,
+                        "usage": services.usage_summary(request.user),
+                    }
+                )
+
+        order = Order.objects.create(
+            user=request.user,
+            agent=services.billing_agent_for_user(request.user),
+            order_type=Order.TYPE_PROMOTION,
+            product=product,
+            property=prop,
+            amount=product.price,
+            description=f"{product.name} — {prop.title[:120]}",
+        )
+        return Response(
+            {
+                "message": "Төлбөрийн захиалга үүслээ. Төлбөр орсны дараа идэвхжинэ.",
+                "applied": False,
+                "order": OrderSerializer(order).data,
+                "payment": services.payment_instructions(),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class MyOrderListCreateView(generics.ListAPIView):
+    """Миний захиалгууд. POST {product_code} — кредит багц (жишээ нь Онцгой ×5) худалдаж авах."""
+
+    serializer_class = OrderSerializer
+
+    def get_queryset(self):
+        return Order.objects.filter(user=self.request.user).select_related(
+            "package", "product", "property", "agent", "user"
+        )
+
+    def post(self, request):
+        product = PromotionProduct.objects.filter(
+            is_active=True, code=request.data.get("product_code")
+        ).first()
+        if not product:
+            return Response({"detail": "Бүтээгдэхүүн олдсонгүй."}, status=status.HTTP_400_BAD_REQUEST)
+        order = Order.objects.create(
+            user=request.user,
+            agent=services.billing_agent_for_user(request.user),
+            order_type=Order.TYPE_PROMOTION,
+            product=product,
+            amount=product.price,
+            description=f"{product.name} (кредит)",
+        )
+        return Response(
+            {"order": OrderSerializer(order).data, "payment": services.payment_instructions()},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class MyOrderCancelView(APIView):
+    def post(self, request, pk):
+        order = Order.objects.filter(pk=pk, user=request.user, status=Order.STATUS_PENDING).first()
+        if not order:
+            return Response({"detail": "Захиалга олдсонгүй."}, status=status.HTTP_404_NOT_FOUND)
+        order.status = Order.STATUS_CANCELLED
+        order.save(update_fields=["status", "updated_at"])
+        return Response({"message": "Захиалга цуцлагдлаа."})
+
+
+class OrderManageListView(generics.ListAPIView):
+    serializer_class = OrderSerializer
+    permission_classes = [IsStaffUser]
+
+    def get_queryset(self):
+        from django.db.models import Q
+
+        qs = Order.objects.select_related("package", "product", "property", "agent", "user")
+        params = self.request.query_params
+        if params.get("status"):
+            qs = qs.filter(status=params["status"])
+        if params.get("order_type"):
+            qs = qs.filter(order_type=params["order_type"])
+        search = (params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(reference__icontains=search)
+                | Q(user__phone__icontains=search)
+                | Q(description__icontains=search)
+            )
+        return qs
+
+
+class OrderManageSummaryView(APIView):
+    permission_classes = [IsStaffUser]
+
+    def get(self, request):
+        from django.db.models import Count, Sum
+
+        month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        paid = Order.objects.filter(status=Order.STATUS_PAID)
+        return Response(
+            {
+                "pending_count": Order.objects.filter(status=Order.STATUS_PENDING).count(),
+                "pending_amount": Order.objects.filter(status=Order.STATUS_PENDING).aggregate(
+                    s=Sum("amount")
+                )["s"]
+                or 0,
+                "paid_this_month": paid.filter(paid_at__gte=month_start).aggregate(s=Sum("amount"))["s"]
+                or 0,
+                "paid_total": paid.aggregate(s=Sum("amount"))["s"] or 0,
+                "active_subscriptions": Subscription.objects.filter(
+                    status=Subscription.STATUS_ACTIVE, expires_at__gt=timezone.now()
+                )
+                .values("package__name")
+                .annotate(count=Count("id"))
+                .order_by("-count"),
+            }
+        )
+
+
+class OrderManageActionView(APIView):
+    """POST .../confirm/ — төлбөр орсныг баталгаажуулж биелүүлнэ; .../cancel/ — цуцална."""
+
+    permission_classes = [IsStaffUser]
+    op = "confirm"
+
+    def post(self, request, pk):
+        order = Order.objects.filter(pk=pk).first()
+        if not order:
+            return Response({"detail": "Захиалга олдсонгүй."}, status=status.HTTP_404_NOT_FOUND)
+        note = (request.data.get("note") or "").strip()
+        if self.op == "cancel":
+            if order.status != Order.STATUS_PENDING:
+                return Response(
+                    {"detail": "Зөвхөн хүлээгдэж буй захиалгыг цуцална."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            order.status = Order.STATUS_CANCELLED
+            order.staff_note = note[:255]
+            order.save(update_fields=["status", "staff_note", "updated_at"])
+            return Response(OrderSerializer(order).data)
+        try:
+            order = services.fulfill_order(order, confirmed_by=request.user, note=note)
+        except services.LimitError as exc:
+            return Response({"detail": exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(OrderSerializer(order).data)
+
+
+class StaffPromoteView(APIView):
+    """Админ зарыг төлбөргүй сурталчлах (кредит тооцохгүй)."""
+
+    permission_classes = [IsStaffUser]
+
+    def post(self, request):
+        from properties.models import Property
+
+        prop = Property.objects.filter(pk=request.data.get("property_id")).first()
+        kind = request.data.get("kind")
+        if not prop or kind not in services.PROMOTION_DAYS:
+            return Response({"detail": "Буруу хүсэлт."}, status=status.HTTP_400_BAD_REQUEST)
+        days = request.data.get("days")
+        services.apply_promotion(
+            prop,
+            kind,
+            source="staff",
+            user=request.user,
+            days=int(days) if days else None,
+        )
+        return Response({"message": "Сурталчилгаа идэвхжлээ."})

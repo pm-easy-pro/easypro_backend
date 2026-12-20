@@ -102,8 +102,11 @@ def public_properties_queryset():
     """Catalog on easypro.mn — active + public scope."""
     from properties.models import Property
 
+    from django.utils import timezone
+
     return (
         Property.objects.filter(is_active=True, status="active")
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
         .filter(_scopes_contains(Property.VIS_PUBLIC))
         .select_related("location", "agent", "agent__organization", "posted_by")
     )
@@ -114,7 +117,12 @@ def user_can_view_property(user, prop) -> bool:
     from properties.models import Property
 
     scopes = prop.visibility_scopes or []
-    if Property.VIS_PUBLIC in scopes and prop.is_active and prop.status == "active":
+    if (
+        Property.VIS_PUBLIC in scopes
+        and prop.is_active
+        and prop.status == "active"
+        and not prop.is_expired
+    ):
         return True
     if not user or not user.is_authenticated:
         return False

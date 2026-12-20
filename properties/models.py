@@ -296,6 +296,20 @@ class Property(BaseModel):
     is_verified = models.BooleanField(default=False)
     is_vip = models.BooleanField(default=False)
 
+    # Сурталчилгаа (үнийн санал): Сэргээх, Яаралтай, Онцгой, VIP
+    bumped_at = models.DateTimeField(
+        null=True, blank=True, db_index=True, help_text="Сүүлд сэргээсэн огноо"
+    )
+    urgent_until = models.DateTimeField(null=True, blank=True)
+    featured_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    vip_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Зарын хугацаа дуусах огноо (багцаас хамаарна). Хоосон бол хязгааргүй.",
+    )
+
     views_count = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active", db_index=True)
 
@@ -407,6 +421,12 @@ class Property(BaseModel):
         self.object_electricity = []
         self.object_water = []
         self.object_heating = []
+
+    @property
+    def is_expired(self):
+        from django.utils import timezone
+
+        return bool(self.expires_at and self.expires_at <= timezone.now())
 
     def __str__(self):
         return self.title

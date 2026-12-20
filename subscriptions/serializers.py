@@ -5,7 +5,7 @@ from rest_framework import serializers
 from accounts.models import Agent
 from properties.models import Property
 
-from .models import Subscription, SubscriptionPackage
+from .models import Order, PromotionProduct, Subscription, SubscriptionPackage
 
 
 class SubscriptionPackageSerializer(serializers.ModelSerializer):
@@ -26,10 +26,22 @@ class SubscriptionPackageSerializer(serializers.ModelSerializer):
             "target_type",
             "target_type_display",
             "price",
+            "price_yearly",
             "billing_period",
             "billing_period_display",
             "max_listings",
             "max_vip_listings",
+            "listing_duration_days",
+            "max_images",
+            "allow_video",
+            "bump_credits",
+            "featured_credits",
+            "vip_credits",
+            "verification_credits",
+            "seats",
+            "profile_level",
+            "crm_level",
+            "xml_import",
             "features",
             "is_popular",
             "sort_order",
@@ -55,10 +67,22 @@ class SubscriptionPackageManageSerializer(serializers.ModelSerializer):
             "target_type",
             "target_type_display",
             "price",
+            "price_yearly",
             "billing_period",
             "billing_period_display",
             "max_listings",
             "max_vip_listings",
+            "listing_duration_days",
+            "max_images",
+            "allow_video",
+            "bump_credits",
+            "featured_credits",
+            "vip_credits",
+            "verification_credits",
+            "seats",
+            "profile_level",
+            "crm_level",
+            "xml_import",
             "features",
             "is_popular",
             "sort_order",
@@ -111,6 +135,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "started_at",
             "expires_at",
             "auto_renew",
+            "billing_period",
             "cancelled_at",
             "days_remaining",
         ]
@@ -132,6 +157,9 @@ class SubscriptionUsageSerializer(serializers.Serializer):
 
 class SubscribeSerializer(serializers.Serializer):
     package_id = serializers.IntegerField()
+    billing_period = serializers.ChoiceField(
+        choices=SubscriptionPackage.BILLING_CHOICES, default=SubscriptionPackage.BILLING_MONTHLY
+    )
 
     def validate_package_id(self, value):
         try:
@@ -148,6 +176,10 @@ class SubscribeSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"package_id": "Энэ багц таны профайлд тохирохгүй байна."}
             )
+        if package.price_for(attrs["billing_period"]) is None:
+            raise serializers.ValidationError(
+                {"billing_period": "Энэ багцыг жилээр төлөх боломжгүй."}
+            )
         return attrs
 
 
@@ -156,6 +188,7 @@ def get_agent_for_user(user):
 
 
 def get_subscription_usage(agent, package=None):
+    """Хуучин формат (dashboard-д). Идэвхтэй = хугацаа дуусаагүй, архивлагдаагүй зар."""
     listings_qs = Property.objects.filter(is_active=True, agent=agent)
     listings_count = listings_qs.count()
     vip_count = listings_qs.filter(is_vip=True).count()
@@ -214,3 +247,72 @@ def get_dashboard_stats(user):
             "active_subscription": subscription is not None and subscription.is_valid,
         },
     }
+
+
+class PromotionProductSerializer(serializers.ModelSerializer):
+    kind_display = serializers.CharField(source="get_kind_display", read_only=True)
+
+    class Meta:
+        model = PromotionProduct
+        fields = [
+            "id",
+            "code",
+            "name",
+            "description",
+            "kind",
+            "kind_display",
+            "price",
+            "duration_days",
+            "quantity",
+            "is_active",
+            "sort_order",
+        ]
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    order_type_display = serializers.CharField(source="get_order_type_display", read_only=True)
+    payment_method_display = serializers.CharField(
+        source="get_payment_method_display", read_only=True
+    )
+    package_name = serializers.CharField(source="package.name", read_only=True, default=None)
+    product_name = serializers.CharField(source="product.name", read_only=True, default=None)
+    property_title = serializers.CharField(source="property.title", read_only=True, default=None)
+    user_name = serializers.SerializerMethodField()
+    user_phone = serializers.CharField(source="user.phone", read_only=True)
+    agent_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "reference",
+            "order_type",
+            "order_type_display",
+            "package",
+            "package_name",
+            "billing_period",
+            "product",
+            "product_name",
+            "property",
+            "property_title",
+            "description",
+            "amount",
+            "status",
+            "status_display",
+            "payment_method",
+            "payment_method_display",
+            "paid_at",
+            "staff_note",
+            "user_name",
+            "user_phone",
+            "agent_name",
+            "created_at",
+        ]
+
+    def get_user_name(self, obj):
+        u = obj.user
+        return (u.get_full_name() or u.username) if u else None
+
+    def get_agent_name(self, obj):
+        return obj.agent.get_display_label() if obj.agent else None
