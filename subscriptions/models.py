@@ -282,10 +282,12 @@ class Order(BaseModel):
     METHOD_BANK = "bank_transfer"
     METHOD_QPAY = "qpay"
     METHOD_FREE = "free"
+    METHOD_MANUAL = "manual"
     METHOD_CHOICES = [
         (METHOD_BANK, "Дансаар шилжүүлэх"),
         (METHOD_QPAY, "QPay"),
         (METHOD_FREE, "Үнэгүй"),
+        (METHOD_MANUAL, "Админ оноосон"),
     ]
 
     reference = models.CharField(max_length=20, unique=True, db_index=True)

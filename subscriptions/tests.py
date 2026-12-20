@@ -227,3 +227,50 @@ class MemberAgentPlanTests(TestCase):
         res = c.post(f"/api/agents/memberships/{self.agent.id}/accept/", SERVER_NAME="localhost")
         self.assertEqual(res.status_code, 400, res.content)
         self.assertEqual(res.json()["code"], "seats")
+
+
+class PackageReportTests(TestCase):
+    def setUp(self):
+        call_command("seed_packages", stdout=open("/dev/null", "w"))
+        self.staff = User.objects.create_user("staff2", password="x", is_staff=True)
+        u = User.objects.create_user("a2", password="x")
+        self.agent = Agent.objects.create(agent_type=Agent.TYPE_INDIVIDUAL, user=u, display_name="Агент 2")
+        self.c = APIClient()
+        self.c.force_authenticate(self.staff)
+
+    def test_assign_and_report(self):
+        pkg = SubscriptionPackage.objects.get(slug="premium")
+        res = self.c.post(
+            f"/api/subscriptions/packages/manage/{pkg.id}/assign/",
+            {"agent_id": self.agent.id, "billing_period": "yearly", "amount": "399000"},
+            format="json",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(Subscription.get_active_for_agent(self.agent).package, pkg)
+
+        res = self.c.get(f"/api/subscriptions/packages/manage/{pkg.id}/report/", SERVER_NAME="localhost")
+        self.assertEqual(res.status_code, 200, res.content)
+        data = res.json()
+        self.assertEqual(data["stats"]["active_subscribers"], 1)
+        self.assertEqual(data["stats"]["yearly_subscribers"], 1)
+        self.assertEqual(int(data["stats"]["revenue_this_month"]), 399000)
+        self.assertEqual(data["subscribers"][0]["agent_name"], "Агент 2")
+        self.assertEqual(len(data["months"]), 6)
+
+    def test_assign_rejects_wrong_target(self):
+        pkg = SubscriptionPackage.objects.get(slug="agency-5")
+        res = self.c.post(
+            f"/api/subscriptions/packages/manage/{pkg.id}/assign/",
+            {"agent_id": self.agent.id},
+            format="json",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def test_report_requires_staff(self):
+        c = APIClient()
+        c.force_authenticate(self.agent.user)
+        pkg = SubscriptionPackage.objects.get(slug="premium")
+        res = c.get(f"/api/subscriptions/packages/manage/{pkg.id}/report/", SERVER_NAME="localhost")
+        self.assertEqual(res.status_code, 403)

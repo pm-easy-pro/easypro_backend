@@ -413,3 +413,141 @@ class StaffPromoteView(APIView):
             days=int(days) if days else None,
         )
         return Response({"message": "Сурталчилгаа идэвхжлээ."})
+
+
+class PackageReportView(APIView):
+    """Staff: нэг багцын тайлан — захиалагчид, орлого, сарын динамик."""
+
+    permission_classes = [IsStaffUser]
+
+    def get(self, request, pk):
+        from django.db.models import Sum
+
+        package = SubscriptionPackage.objects.filter(pk=pk).first()
+        if not package:
+            return Response({"detail": "Багц олдсонгүй."}, status=status.HTTP_404_NOT_FOUND)
+        now = timezone.now()
+        subs = Subscription.objects.filter(package=package)
+        active = subs.filter(
+            status__in=[Subscription.STATUS_ACTIVE, Subscription.STATUS_TRIAL], expires_at__gt=now
+        )
+        orders = Order.objects.filter(package=package, order_type=Order.TYPE_SUBSCRIPTION)
+        paid = orders.filter(status=Order.STATUS_PAID)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        six_months_ago = (month_start - timedelta(days=150)).replace(day=1)
+
+        # TruncMonth MySQL дээр timezone хүснэгт шаарддаг тул Python-д бүлэглэнэ.
+        monthly_revenue = {}
+        for paid_at, amount in paid.filter(paid_at__gte=six_months_ago).values_list("paid_at", "amount"):
+            key = timezone.localtime(paid_at).strftime("%Y-%m")
+            row = monthly_revenue.setdefault(key, {"amount": 0, "count": 0})
+            row["amount"] += amount
+            row["count"] += 1
+        monthly_new = {}
+        for started_at in subs.filter(started_at__gte=six_months_ago).values_list("started_at", flat=True):
+            key = timezone.localtime(started_at).strftime("%Y-%m")
+            monthly_new[key] = monthly_new.get(key, 0) + 1
+        months = []
+        cursor = six_months_ago
+        while cursor <= now:
+            key = cursor.strftime("%Y-%m")
+            rev = monthly_revenue.get(key) or {}
+            months.append(
+                {
+                    "month": key,
+                    "revenue": rev.get("amount") or 0,
+                    "paid_orders": rev.get("count") or 0,
+                    "new_subscriptions": monthly_new.get(key, 0),
+                }
+            )
+            cursor = (cursor + timedelta(days=32)).replace(day=1)
+
+        expiring_soon = active.filter(expires_at__lte=now + timedelta(days=7)).count()
+        subscribers = [
+            {
+                "id": s.id,
+                "agent_id": s.agent_id,
+                "agent_name": s.agent.get_display_label(),
+                "agent_type": s.agent.agent_type,
+                "phone": s.agent.phone or getattr(s.agent.user, "phone", ""),
+                "billing_period": s.billing_period,
+                "started_at": s.started_at,
+                "expires_at": s.expires_at,
+                "days_remaining": max(0, (s.expires_at - now).days),
+                "active_listings": services.active_listings_qs(
+                    s.agent.user, services.Plan(package=package, subscription=s, owner_agent=s.agent)
+                ).count()
+                if s.agent.user_id
+                else 0,
+            }
+            for s in active.select_related("agent", "agent__user").order_by("expires_at")[:200]
+        ]
+        return Response(
+            {
+                "package": SubscriptionPackageManageSerializer(package).data,
+                "stats": {
+                    "active_subscribers": active.count(),
+                    "yearly_subscribers": active.filter(billing_period="yearly").count(),
+                    "total_subscriptions": subs.count(),
+                    "cancelled": subs.filter(status=Subscription.STATUS_CANCELLED).count(),
+                    "expired": subs.filter(expires_at__lte=now).exclude(status=Subscription.STATUS_CANCELLED).count(),
+                    "expiring_7d": expiring_soon,
+                    "revenue_total": paid.aggregate(s=Sum("amount"))["s"] or 0,
+                    "revenue_this_month": paid.filter(paid_at__gte=month_start).aggregate(s=Sum("amount"))["s"] or 0,
+                    "pending_orders": orders.filter(status=Order.STATUS_PENDING).count(),
+                    "pending_amount": orders.filter(status=Order.STATUS_PENDING).aggregate(s=Sum("amount"))["s"] or 0,
+                    "mrr": sum(
+                        (package.price if s["billing_period"] != "yearly" else (package.price_yearly or 0) / 12)
+                        for s in active.values("billing_period")
+                    ),
+                },
+                "months": months,
+                "subscribers": subscribers,
+                "recent_orders": OrderSerializer(
+                    orders.select_related("package", "product", "property", "agent", "user")[:20], many=True
+                ).data,
+            }
+        )
+
+
+class PackageAssignView(APIView):
+    """Staff: агент/байгууллагад багцыг гараар оноох (төлбөрийг гадуур авсан, туршилт г.м.)."""
+
+    permission_classes = [IsStaffUser]
+
+    def post(self, request, pk):
+        package = SubscriptionPackage.objects.filter(pk=pk).first()
+        agent = Agent.objects.filter(pk=request.data.get("agent_id")).first()
+        if not package or not agent:
+            return Response({"detail": "Багц эсвэл агент олдсонгүй."}, status=status.HTTP_400_BAD_REQUEST)
+        if agent.agent_type != package.target_type:
+            return Response(
+                {"detail": "Энэ багц тухайн профайлын төрөлд тохирохгүй."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        period = request.data.get("billing_period") or SubscriptionPackage.BILLING_MONTHLY
+        if period not in dict(SubscriptionPackage.BILLING_CHOICES):
+            period = SubscriptionPackage.BILLING_MONTHLY
+        sub = services.activate_subscription(agent, package, period)
+        amount = request.data.get("amount")
+        Order.objects.create(
+            user=agent.user or request.user,
+            agent=agent,
+            order_type=Order.TYPE_SUBSCRIPTION,
+            package=package,
+            billing_period=period,
+            amount=int(amount) if str(amount or "").isdigit() else 0,
+            description=f"{package.name} багц — админ оноосон",
+            status=Order.STATUS_PAID,
+            payment_method=Order.METHOD_MANUAL,
+            paid_at=timezone.now(),
+            confirmed_by=request.user,
+            staff_note=(request.data.get("note") or "")[:255],
+        )
+        return Response(
+            {
+                "message": f"«{agent.get_display_label()}»-д «{package.name}» багц оноогдлоо.",
+                "subscription": SubscriptionSerializer(sub).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
