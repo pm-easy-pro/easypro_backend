@@ -1,3 +1,4 @@
+from django.db.models import Sum
 from django.utils.text import slugify
 from django.utils import timezone
 from rest_framework import serializers
@@ -233,6 +234,20 @@ def get_dashboard_stats(user):
         else Property.objects.filter(is_active=True, posted_by=user)
     )
     total_views = sum(listings_qs.values_list("views_count", flat=True))
+    total_listings = usage["listings_count"]
+    vip_listings = usage["vip_listings_count"]
+
+    # Staff болон company admin-ы тойм: удирдах эрхтэй бүх зарын тоо (dashboard-ын
+    # "Ангиллаар" задаргаатай таарна). Багцын хязгаар (usage) өөрчлөгдөхгүй.
+    from accounts.permissions import get_company_admin_org, scoped_properties_queryset
+
+    if user.is_staff or get_company_admin_org(user):
+        scoped = Property.objects.filter(
+            pk__in=scoped_properties_queryset(user).values("pk"), is_active=True
+        )
+        total_listings = scoped.count()
+        vip_listings = scoped.filter(is_vip=True).count()
+        total_views = scoped.aggregate(total=Sum("views_count"))["total"] or 0
 
     return {
         "has_agent_profile": agent is not None,
@@ -241,9 +256,9 @@ def get_dashboard_stats(user):
         "usage": usage,
         "packages_target": packages_target,
         "stats": {
-            "total_listings": usage["listings_count"],
+            "total_listings": total_listings,
             "total_views": total_views,
-            "vip_listings": usage["vip_listings_count"],
+            "vip_listings": vip_listings,
             "active_subscription": subscription is not None and subscription.is_valid,
         },
     }
