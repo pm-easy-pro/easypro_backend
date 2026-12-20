@@ -35,3 +35,52 @@ class PropertySearchTests(TestCase):
         self.assertEqual(res.status_code, 200)
         types = [p["property_type"] for p in res.json()["results"]]
         self.assertEqual(types, ["office"])
+
+
+class SpecFilterTests(TestCase):
+    def setUp(self):
+        base = dict(
+            description="d",
+            condition="good",
+            district="bayangol",
+            official_address="Баянгол",
+            price=100,
+            area_m2=50,
+            listing_type="rent",
+            property_type="office",
+        )
+        self.a = Property.objects.create(
+            title="A", year_built=2020, floor=5,
+            specs={"building_class": "a", "workstations": 30, "features": ["wifi", "parking"]},
+            **base,
+        )
+        self.b = Property.objects.create(
+            title="B", year_built=2010, floor=2,
+            specs={"building_class": "b", "workstations": 10, "features": ["wifi"]},
+            **base,
+        )
+        self.c = Property.objects.create(title="C", year_built=2000, specs={}, **base)
+
+    def ids(self, **params):
+        res = APIClient().get("/api/properties/", params, SERVER_NAME="localhost")
+        self.assertEqual(res.status_code, 200, res.content)
+        return sorted(p["id"] for p in res.json()["results"])
+
+    def test_choice_any_of(self):
+        self.assertEqual(self.ids(spec_building_class="a"), [self.a.id])
+        self.assertEqual(self.ids(spec_building_class="a,b"), sorted([self.a.id, self.b.id]))
+
+    def test_number_range(self):
+        self.assertEqual(self.ids(spec_workstations_min=20), [self.a.id])
+        self.assertEqual(self.ids(spec_workstations_max=20), [self.b.id])
+
+    def test_list_contains_all(self):
+        self.assertEqual(self.ids(spec_features_all="wifi"), sorted([self.a.id, self.b.id]))
+        self.assertEqual(self.ids(spec_features_all="wifi,parking"), [self.a.id])
+
+    def test_column_ranges(self):
+        self.assertEqual(self.ids(year_built_min=2015), [self.a.id])
+        self.assertEqual(self.ids(floor_min=3), [self.a.id])
+
+    def test_bad_keys_are_ignored(self):
+        self.assertEqual(len(self.ids(**{"spec_bad__key": "x", "spec_Upper": "y"})), 3)
