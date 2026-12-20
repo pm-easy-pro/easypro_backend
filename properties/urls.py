@@ -47,7 +47,7 @@ urlpatterns = [
         PropertyViewRecordView.as_view(),
         name="property-view-record",
     ),
-    path("properties/<int:pk>/", PropertyDetailView.as_view(), name="property-detail"),
+    path("properties/<str:ref>/", PropertyDetailView.as_view(), name="property-detail"),
     path("locations/", LocationListView.as_view(), name="location-list"),
     path("filter-options/", FilterOptionsView.as_view(), name="filter-options"),
 ]

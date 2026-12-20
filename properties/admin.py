@@ -19,7 +19,7 @@ class PropertyAdmin(admin.ModelAdmin):
         "is_active",
     ]
     list_filter = ["listing_type", "property_type", "district", "status", "is_verified", "is_vip"]
-    search_fields = ["title", "official_address", "district"]
+    search_fields = ["title", "public_id", "official_address", "district"]
 
 
 @admin.register(PropertyViewEvent)
