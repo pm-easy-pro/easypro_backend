@@ -113,3 +113,27 @@ class PropertyManageFilterTests(TestCase):
     def test_older_than_days(self):
         self.assertEqual(self.titles(older_than_days="30"), {"old"})
         self.assertEqual(self.titles(older_than_days="0"), {"public", "internal", "old"})
+
+
+class PropertyManageAgentFilterTests(TestCase):
+    def test_agent_and_organization(self):
+        from accounts.models import Agent
+
+        from .filters import PropertyManageFilter
+
+        org = Agent.objects.create(agent_type="organization", company_name="Org", display_name="Org")
+        member = Agent.objects.create(agent_type="individual", display_name="M", organization=org)
+        other = Agent.objects.create(agent_type="individual", display_name="O")
+        base = dict(
+            description="т", condition="good", district="bayangol", official_address="Б",
+            price=100, area_m2=50, property_type="land", listing_type="sell",
+        )
+        Property.objects.create(title="org", agent=org, **base)
+        Property.objects.create(title="member", agent=member, **base)
+        Property.objects.create(title="other", agent=other, **base)
+
+        def titles(**params):
+            return set(PropertyManageFilter(params, queryset=Property.objects.all()).qs.values_list("title", flat=True))
+
+        self.assertEqual(titles(agent=str(member.id)), {"member"})
+        self.assertEqual(titles(organization=str(org.id)), {"org", "member"})

@@ -89,6 +89,7 @@ class MembershipRequestSerializer(AgentSummarySerializer):
 
     class Meta(AgentSummarySerializer.Meta):
         fields = AgentSummarySerializer.Meta.fields + [
+            "organization",
             "invite_code",
             "username",
             "reviewed_at",
