@@ -4,6 +4,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from .views import (
     AgentDetailView,
     AgentListView,
+    AgentManageDetailView,
     AgentManageListView,
     CompanyManageDetailView,
     CompanyManageListCreateView,
@@ -58,6 +59,7 @@ urlpatterns = [
     path("auth/me/", MeView.as_view(), name="auth-me"),
     path("agents/", AgentListView.as_view(), name="agent-list"),
     path("agents/manage/", AgentManageListView.as_view(), name="agent-manage-list"),
+    path("agents/manage/<int:pk>/", AgentManageDetailView.as_view(), name="agent-manage-detail"),
     path(
         "agents/manage/<int:pk>/pin/",
         AgentPinStaffSetView.as_view(),

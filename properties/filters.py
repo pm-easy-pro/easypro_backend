@@ -250,10 +250,16 @@ class PropertyManageFilter(filters.FilterSet):
 
     internal = filters.BooleanFilter(method="filter_internal")
     older_than_days = filters.NumberFilter(method="filter_older_than_days")
+    agent = filters.NumberFilter(field_name="agent_id")
+    organization = filters.NumberFilter(method="filter_organization")
 
     class Meta:
         model = Property
         fields = ["listing_type", "property_type", "status", "is_vip", "is_verified", "district"]
+
+    def filter_organization(self, queryset, name, value):
+        # Компанийн зар: компанийн өөрийн нэр дээрх болон гишүүн агентуудын зар.
+        return queryset.filter(Q(agent_id=value) | Q(agent__organization_id=value))
 
     def filter_internal(self, queryset, name, value):
         # Дотоод зар = нийтэд (public) харагддаггүй зар.

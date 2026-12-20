@@ -140,6 +140,19 @@ class AgentManageListView(generics.ListAPIView):
         return qs
 
 
+class AgentManageDetailView(generics.RetrieveAPIView):
+    """Dashboard-ын агентын дэлгэрэнгүй: staff бүх агент, company admin зөвхөн өөрийн компанийн."""
+
+    serializer_class = MembershipRequestSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        if not can_manage_agents(user):
+            return Agent.objects.none()
+        return scoped_agents_queryset(user)
+
+
 class CompanyManageListCreateView(generics.ListCreateAPIView):
     serializer_class = AgentCompanyManageSerializer
     permission_classes = [IsStaffUser]
