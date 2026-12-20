@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    PackageAssignView,
+    PackageReportView,
     MyOrderCancelView,
     MyOrderListCreateView,
     OrderManageActionView,
@@ -26,6 +28,8 @@ urlpatterns = [
     path("subscriptions/packages/", PackageListView.as_view(), name="subscription-packages"),
     path("subscriptions/packages/manage/", PackageManageListCreateView.as_view(), name="subscription-packages-manage"),
     path("subscriptions/packages/manage/<int:pk>/", PackageManageDetailView.as_view(), name="subscription-package-manage-detail"),
+    path("subscriptions/packages/manage/<int:pk>/report/", PackageReportView.as_view(), name="subscription-package-report"),
+    path("subscriptions/packages/manage/<int:pk>/assign/", PackageAssignView.as_view(), name="subscription-package-assign"),
     path("subscriptions/me/", MySubscriptionView.as_view(), name="subscription-me"),
     path("subscriptions/subscribe/", SubscribeView.as_view(), name="subscription-subscribe"),
     path("subscriptions/cancel/", CancelSubscriptionView.as_view(), name="subscription-cancel"),
