@@ -41,6 +41,50 @@ def clean_choice_list(value, choices, field_label):
     return cleaned
 
 
+SPECS_MAX_KEYS = 60
+SPECS_MAX_TEXT = 200
+
+
+def clean_specs(value):
+    """Ангиллын нэмэлт мэдээлэл: {түлхүүр: тоо | текст | bool | [текст]}."""
+    if value in (None, ""):
+        return {}
+    if isinstance(value, str):
+        import json
+
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise serializers.ValidationError("specs JSON объект байх ёстой.")
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("specs объект байх ёстой.")
+    if len(value) > SPECS_MAX_KEYS:
+        raise serializers.ValidationError("specs хэт олон талбартай байна.")
+    cleaned = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key or len(key) > 50:
+            raise serializers.ValidationError(f"Буруу түлхүүр: {key}")
+        if item is None or item == "" or item == []:
+            continue
+        if isinstance(item, bool) or isinstance(item, (int, float)):
+            cleaned[key] = item
+        elif isinstance(item, str):
+            cleaned[key] = item.strip()[:SPECS_MAX_TEXT]
+        elif isinstance(item, list):
+            values = []
+            for v in item[:30]:
+                if not isinstance(v, str):
+                    raise serializers.ValidationError(f"{key}: текстийн жагсаалт байх ёстой.")
+                v = v.strip()[:SPECS_MAX_TEXT]
+                if v and v not in values:
+                    values.append(v)
+            if values:
+                cleaned[key] = values
+        else:
+            raise serializers.ValidationError(f"{key}: буруу утга.")
+    return cleaned
+
+
 class PropertyListSerializer(serializers.ModelSerializer):
     listing_type_display = serializers.CharField(source="get_listing_type_display", read_only=True)
     property_type_display = serializers.CharField(source="get_property_type_display", read_only=True)
@@ -121,6 +165,7 @@ class PropertyListSerializer(serializers.ModelSerializer):
             "object_water_display",
             "object_heating",
             "object_heating_display",
+            "specs",
             "contact_phone",
             "latitude",
             "longitude",
@@ -190,6 +235,7 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
     object_electricity = serializers.JSONField(required=False)
     object_water = serializers.JSONField(required=False)
     object_heating = serializers.JSONField(required=False)
+    specs = serializers.JSONField(required=False)
     floor = serializers.IntegerField(required=False, allow_null=True)
     total_floor = serializers.IntegerField(required=False, allow_null=True)
     window_count = serializers.IntegerField(required=False, allow_null=True)
@@ -244,6 +290,7 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
             "object_electricity",
             "object_water",
             "object_heating",
+            "specs",
             "contact_phone",
             "latitude",
             "longitude",
@@ -374,6 +421,9 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
         return clean_choice_list(
             value, Property.OBJECT_HEATING_CHOICES, "Дулаан хангамж"
         )
+
+    def validate_specs(self, value):
+        return clean_specs(value)
 
     def validate(self, attrs):
         owner_type = attrs.get("listing_owner_type", Property.LISTING_OWNER_OWNER)
@@ -536,6 +586,7 @@ class PropertyManageSerializer(serializers.ModelSerializer):
     object_electricity = serializers.JSONField(required=False)
     object_water = serializers.JSONField(required=False)
     object_heating = serializers.JSONField(required=False)
+    specs = serializers.JSONField(required=False)
 
     class Meta:
         model = Property
@@ -588,6 +639,7 @@ class PropertyManageSerializer(serializers.ModelSerializer):
             "object_water_display",
             "object_heating",
             "object_heating_display",
+            "specs",
             "contact_phone",
             "latitude",
             "longitude",
@@ -719,6 +771,9 @@ class PropertyManageSerializer(serializers.ModelSerializer):
         return clean_choice_list(
             value, Property.OBJECT_HEATING_CHOICES, "Дулаан хангамж"
         )
+
+    def validate_specs(self, value):
+        return clean_specs(value)
 
     def validate_visibility_scopes(self, value):
         if isinstance(value, str):
