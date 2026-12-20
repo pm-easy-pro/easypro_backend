@@ -197,3 +197,33 @@ class BillingTests(TestCase):
         self.assertEqual(res.json()["order"]["amount"], "3000")
         usage = c.get("/api/subscriptions/usage/", SERVER_NAME="localhost").json()
         self.assertEqual(usage["max_listings"], 3)
+
+
+@override_settings(BILLING_ENFORCE_LIMITS=True)
+class MemberAgentPlanTests(TestCase):
+    def setUp(self):
+        call_command("seed_packages", stdout=open("/dev/null", "w"))
+        org_user = User.objects.create_user("org", password="x")
+        self.org = Agent.objects.create(agent_type=Agent.TYPE_ORGANIZATION, user=org_user, company_name="Фирм")
+        self.user = User.objects.create_user("member", password="x")
+        self.agent = Agent.objects.create(
+            agent_type=Agent.TYPE_INDIVIDUAL, user=self.user, organization=self.org, display_name="Гишүүн"
+        )
+
+    def test_member_uses_org_plan_until_own_subscription(self):
+        services.activate_subscription(self.org, SubscriptionPackage.objects.get(slug="agency-5"), "monthly")
+        self.assertEqual(services.get_plan_for_user(self.user).package.slug, "agency-5")
+        services.activate_subscription(self.agent, SubscriptionPackage.objects.get(slug="basic"), "monthly")
+        plan = services.get_plan_for_user(self.user)
+        self.assertEqual(plan.package.slug, "basic")
+        self.assertEqual(plan.owner_agent, self.agent)
+
+    def test_seat_limit_blocks_member_approval(self):
+        # Free: 1 seat (админ өөрөө) — шинэ гишүүн зөвшөөрөх боломжгүй
+        self.agent.membership_status = Agent.MEMBERSHIP_PENDING
+        self.agent.save()
+        c = APIClient()
+        c.force_authenticate(self.org.user)
+        res = c.post(f"/api/agents/memberships/{self.agent.id}/accept/", SERVER_NAME="localhost")
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertEqual(res.json()["code"], "seats")

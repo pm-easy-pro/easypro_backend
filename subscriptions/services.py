@@ -109,6 +109,15 @@ def get_plan_for_agent(agent: Agent | None) -> Plan:
 
 
 def get_plan_for_user(user) -> Plan:
+    """
+    Агент өөрөө багцтай бол түүнийх; байгууллагын гишүүн агент өөрийн багцгүй бол
+    байгууллагын багц (байгууллагын нийт зарын хязгаараас) мөрдөнө.
+    """
+    profile = getattr(user, "agent_profile", None)
+    if profile and profile.is_active:
+        own = Subscription.get_active_for_agent(profile)
+        if own:
+            return Plan(package=own.package, subscription=own, owner_agent=profile)
     return get_plan_for_agent(billing_agent_for_user(user))
 
 
