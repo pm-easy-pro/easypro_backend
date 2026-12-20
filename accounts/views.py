@@ -352,6 +352,19 @@ class MembershipAcceptView(APIView):
             return agent
         if agent.membership_status == Agent.MEMBERSHIP_APPROVED:
             return Response({"detail": "Аль хэдийн зөвшөөрөгдсөн."})
+        if not request.user.is_staff and agent.organization_id:
+            from subscriptions import services as billing
+
+            plan = billing.get_plan_for_agent(agent.organization)
+            if billing.limits_enforced() and billing.seats_used(plan) >= plan.seats:
+                return Response(
+                    {
+                        "detail": f"«{plan.name}» багцад {plan.seats} хэрэглэгч (seat) багтана. "
+                        "Шинэ агент нэмэхийн тулд багцаа ахиулна уу.",
+                        "code": "seats",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         agent.membership_status = Agent.MEMBERSHIP_APPROVED
         agent.is_verified = True
         agent.is_active = True

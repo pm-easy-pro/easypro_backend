@@ -8,6 +8,7 @@ from .views import (
     PropertyListCreateView,
     PropertyManageDetailView,
     PropertyManageListCreateView,
+    PropertyRenewView,
     PropertyVideoUploadView,
     PropertyViewersAnalyticsView,
     PropertyViewRecordView,
@@ -30,6 +31,11 @@ urlpatterns = [
         "properties/manage/<int:pk>/viewers/",
         PropertyViewersAnalyticsView.as_view(),
         name="property-manage-viewers",
+    ),
+    path(
+        "properties/manage/<int:pk>/renew/",
+        PropertyRenewView.as_view(),
+        name="property-manage-renew",
     ),
     path(
         "properties/manage/<int:pk>/",

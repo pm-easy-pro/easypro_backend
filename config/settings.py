@@ -189,3 +189,11 @@ CORS_ALLOWED_ORIGINS = [
     if o.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+
+# Үнийн санал / төлбөр
+# BILLING_ENFORCE_LIMITS=false бол багцын хязгаар (зарын тоо, зураг, видео) шалгахгүй.
+BILLING_ENFORCE_LIMITS = os.getenv("BILLING_ENFORCE_LIMITS", "true").lower() in ("1", "true", "yes")
+# Дансаар шилжүүлэх төлбөрийн мэдээлэл (QPay холбогдох хүртэл)
+BILLING_BANK_NAME = os.getenv("BILLING_BANK_NAME", "")
+BILLING_BANK_ACCOUNT = os.getenv("BILLING_BANK_ACCOUNT", "")
+BILLING_BANK_HOLDER = os.getenv("BILLING_BANK_HOLDER", "")

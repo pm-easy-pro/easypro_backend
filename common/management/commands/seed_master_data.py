@@ -4,7 +4,6 @@ from django.core.management.base import BaseCommand
 
 from locations.data.master_locations import POPULAR_LOCATIONS, UB_DISTRICTS
 from locations.models import Location, LocationAlias
-from subscriptions.data.packages import PACKAGES
 from subscriptions.models import SubscriptionPackage
 
 
@@ -102,20 +101,7 @@ class Command(BaseCommand):
         )
 
     def _seed_packages(self):
-        created = 0
-        updated = 0
+        from django.core.management import call_command
 
-        self.stdout.write("Subscription багц seed хийж байна...")
-        for data in PACKAGES:
-            _, was_created = SubscriptionPackage.objects.update_or_create(
-                slug=data["slug"],
-                defaults={**data, "is_active": True},
-            )
-            if was_created:
-                created += 1
-            else:
-                updated += 1
-
-        self.stdout.write(
-            self.style.SUCCESS(f"Багц: {created} шинэ, {updated} шинэчлэгдсэн")
-        )
+        self.stdout.write("Subscription багц, сурталчилгааны бүтээгдэхүүн seed хийж байна...")
+        call_command("seed_packages", stdout=self.stdout)

@@ -49,7 +49,8 @@ class PropertyFilter(filters.FilterSet):
     search = filters.CharFilter(method="filter_search")
     payment_terms = filters.CharFilter(method="filter_payment_terms")
     is_verified = filters.BooleanFilter(field_name="is_verified")
-    is_vip = filters.BooleanFilter(field_name="is_vip")
+    is_vip = filters.BooleanFilter(method="filter_is_vip")
+    promoted = filters.CharFilter(method="filter_promoted")
     has_object = filters.BooleanFilter(field_name="has_object")
     agent = filters.NumberFilter(field_name="agent_id")
     posted_by = filters.NumberFilter(field_name="posted_by_id")
@@ -123,6 +124,25 @@ class PropertyFilter(filters.FilterSet):
                 | Q(location__aliases__name__icontains=term)
             )
         return queryset.filter(q).distinct()
+
+    def filter_is_vip(self, queryset, name, value):
+        from django.utils import timezone
+
+        vip_q = Q(vip_until__gt=timezone.now()) | Q(is_vip=True, vip_until__isnull=True)
+        return queryset.filter(vip_q) if value else queryset.exclude(vip_q)
+
+    def filter_promoted(self, queryset, name, value):
+        """promoted=vip | featured | urgent — идэвхтэй сурталчилгаатай зарууд."""
+        from django.utils import timezone
+
+        now = timezone.now()
+        if value == "vip":
+            return self.filter_is_vip(queryset, name, True)
+        if value == "featured":
+            return queryset.filter(Q(featured_until__gt=now) | Q(vip_until__gt=now))
+        if value == "urgent":
+            return queryset.filter(urgent_until__gt=now)
+        return queryset
 
     def filter_payment_terms(self, queryset, name, value):
         terms = [t.strip() for t in value.split(",") if t.strip()]
