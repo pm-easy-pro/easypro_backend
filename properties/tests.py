@@ -84,3 +84,32 @@ class SpecFilterTests(TestCase):
 
     def test_bad_keys_are_ignored(self):
         self.assertEqual(len(self.ids(**{"spec_bad__key": "x", "spec_Upper": "y"})), 3)
+
+
+class PropertyManageFilterTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        base = dict(
+            description="т", condition="good", district="bayangol", official_address="Б",
+            price=100, area_m2=50, property_type="land", listing_type="sell",
+        )
+        self.public = Property.objects.create(title="public", **base)
+        self.internal = Property.objects.create(title="internal", visibility_scopes=["company"], **base)
+        self.old = Property.objects.create(title="old", **base)
+        Property.objects.filter(pk=self.old.pk).update(created_at=timezone.now() - timedelta(days=40))
+
+    def titles(self, **params):
+        from .filters import PropertyManageFilter
+
+        return set(PropertyManageFilter(params, queryset=Property.objects.all()).qs.values_list("title", flat=True))
+
+    def test_internal(self):
+        self.assertEqual(self.titles(internal="true"), {"internal"})
+        self.assertEqual(self.titles(internal="false"), {"public", "old"})
+
+    def test_older_than_days(self):
+        self.assertEqual(self.titles(older_than_days="30"), {"old"})
+        self.assertEqual(self.titles(older_than_days="0"), {"public", "internal", "old"})
