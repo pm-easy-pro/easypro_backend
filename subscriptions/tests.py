@@ -218,6 +218,30 @@ class MemberAgentPlanTests(TestCase):
         self.assertEqual(plan.package.slug, "basic")
         self.assertEqual(plan.owner_agent, self.agent)
 
+    def _member_post(self):
+        c = APIClient()
+        c.force_authenticate(self.user)
+        return c.post(
+            "/api/properties/",
+            {**CREATE_PAYLOAD, "listing_owner_type": "agent"},
+            format="json",
+            SERVER_NAME="localhost",
+        )
+
+    def test_member_listing_counts_against_org_plan(self):
+        # Компанид багцгүй: компанийн нийт 3 зар → гишүүн агент шинэ зар нэмэхгүй
+        for _ in range(3):
+            Property.objects.create(agent=self.agent, posted_by=self.user, **{**BASE, "title": "x"})
+        res = self._member_post()
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertIn("Фирм", res.json()["detail"])
+        # Компанид Агентлаг 5 оноовол гишүүн агент зар нэмж чадна
+        services.activate_subscription(self.org, SubscriptionPackage.objects.get(slug="agency-5"), "monthly")
+        res = self._member_post()
+        self.assertEqual(res.status_code, 201, res.content)
+        prop = Property.objects.get(pk=res.json()["id"])
+        self.assertGreater((prop.expires_at - timezone.now()).days, 80)  # Агентлаг: 90 хоног
+
     def test_seat_limit_blocks_member_approval(self):
         # Free: 1 seat (админ өөрөө) — шинэ гишүүн зөвшөөрөх боломжгүй
         self.agent.membership_status = Agent.MEMBERSHIP_PENDING

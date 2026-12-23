@@ -249,11 +249,19 @@ def check_can_create_listing(user, plan: Plan, images=None, videos=None):
         return
     active = active_listings_qs(user, plan).count()
     if active >= plan.max_listings:
-        raise LimitError(
-            f"«{plan.name}» багцад зэрэг {plan.max_listings} идэвхтэй зар байршуулна. "
-            "Хуучин зараа архивлах эсвэл багцаа ахиулна уу.",
-            code="max_listings",
-        )
+        owner = plan.owner_agent
+        if owner is not None and owner.agent_type == Agent.TYPE_ORGANIZATION:
+            msg = (
+                f"«{owner.get_display_label()}» компанийн «{plan.name}» багцад нийт "
+                f"{plan.max_listings} идэвхтэй зар багтана (одоо {active}). "
+                "Компанийн админ багцаа ахиулах эсвэл хуучин зараа архивлана уу."
+            )
+        else:
+            msg = (
+                f"«{plan.name}» багцад зэрэг {plan.max_listings} идэвхтэй зар байршуулна. "
+                "Хуучин зараа архивлах эсвэл багцаа ахиулна уу."
+            )
+        raise LimitError(msg, code="max_listings")
     check_listing_media(plan, images, videos)
 
 
